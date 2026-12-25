@@ -39,14 +39,46 @@ export function filterRecords(records, { scope = 'all', project = null } = {}) {
   });
 }
 
-export function filterBenchmarks(benchmarks, { project = null } = {}) {
+function resolveBenchmarkProjectId(benchmark) {
+  if (benchmark.project_id) return benchmark.project_id;
+  if (benchmark.repo_name) return benchmark.repo_name;
+  if (typeof benchmark.repo === 'string') {
+    const parts = benchmark.repo.split(/[/\\]/).filter(Boolean);
+    return parts.length ? parts[parts.length - 1] : null;
+  }
+  return null;
+}
+
+/**
+ * ベンチマークを project / scope で絞り込む。
+ * scope が work|bench のときは、その category を持つ project_id のベンチマークだけ残す。
+ */
+export function filterBenchmarks(
+  benchmarks,
+  { scope = 'all', project = null, projectCategories = null } = {},
+) {
   return asArray(benchmarks).filter((b) => {
-    if (!project) return true;
-    const id = b.project_id ?? b.repo_name ?? null;
-    if (id === project) return true;
-    if (typeof b.repo === 'string' && b.repo.includes(project)) return true;
-    return false;
+    const id = resolveBenchmarkProjectId(b);
+    if (project) {
+      const matchesProject =
+        id === project || (typeof b.repo === 'string' && b.repo.includes(project));
+      if (!matchesProject) return false;
+    }
+    if (scope === 'all') return true;
+    if (!(projectCategories instanceof Map) || !id) return false;
+    const cats = projectCategories.get(id);
+    return Boolean(cats && cats.has(scope));
   });
+}
+
+function buildProjectCategories(records) {
+  const map = new Map();
+  for (const record of asArray(records)) {
+    if (!record.project_id || !record.category) continue;
+    if (!map.has(record.project_id)) map.set(record.project_id, new Set());
+    map.get(record.project_id).add(record.category);
+  }
+  return map;
 }
 
 function emptyOutcomeCounts() {
@@ -113,10 +145,11 @@ function buildVerificationBadges(records) {
   let latest = null;
   for (const record of records) {
     if (record.event_type !== 'verification') continue;
-    if (counts.auto_test[record.auto_test] !== undefined) counts.auto_test[record.auto_test] += 1;
-    if (counts.live_check[record.live_check] !== undefined) counts.live_check[record.live_check] += 1;
+    if (Object.hasOwn(counts.auto_test, record.auto_test)) counts.auto_test[record.auto_test] += 1;
+    if (Object.hasOwn(counts.live_check, record.live_check)) counts.live_check[record.live_check] += 1;
     const t = Date.parse(record.ts ?? '');
-    if (!latest || (!Number.isNaN(t) && t >= Date.parse(latest.ts ?? ''))) {
+    const prevT = Date.parse(latest?.ts ?? '');
+    if (!latest || (!Number.isNaN(t) && (Number.isNaN(prevT) || t >= prevT))) {
       latest = record;
     }
   }
@@ -171,7 +204,7 @@ function buildOverkill(records) {
 function buildBlameBreakdown(records) {
   const breakdown = { agent: 0, pl_brief: 0, env: 0 };
   for (const record of records) {
-    if (breakdown[record.blame] !== undefined) breakdown[record.blame] += 1;
+    if (Object.hasOwn(breakdown, record.blame)) breakdown[record.blame] += 1;
   }
   return breakdown;
 }
@@ -704,7 +737,8 @@ export function buildDashboardData(workspace, options = {}) {
   const warnings = asArray(source.warnings);
 
   const records = filterRecords(allRecords, { scope, project });
-  const benchmarks = filterBenchmarks(allBenchmarks, { project });
+  const projectCategories = buildProjectCategories(allRecords);
+  const benchmarks = filterBenchmarks(allBenchmarks, { scope, project, projectCategories });
   // ルールはプロジェクト横断の棚卸し対象。project 指定時もグローバル＋当該 repo を優先するが、
   // path に project_id を含むものだけに絞る（無ければ全ルールを維持して文字数ゲートを壊さない）。
   const rules =

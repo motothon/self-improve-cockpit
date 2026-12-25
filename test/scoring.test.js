@@ -206,6 +206,41 @@ describe('scoreRecords 冤罪除外', () => {
     assert.equal(axis.score, 2);
     assert.equal(axis.severity, 'danger');
   });
+
+  test('複数 Wave の minutes_spent（5分と15分）は合算せず stop_timing は 25点を維持する', () => {
+    const report = scoreRecords([
+      {
+        ts: '2026-10-26T10:14:00.000Z',
+        project_id: 'bench-docs-tool',
+        wave_id: 'wave-d01',
+        blame: 'agent',
+        event_type: 'role_metrics',
+        role: 'verifier',
+        minutes_spent: 5,
+        rare_case_runaways: 0,
+        false_completion: false,
+        guessed_claims: 0,
+        realism: 'real_api',
+      },
+      {
+        ts: '2026-10-12T10:14:00.000Z',
+        project_id: 'bench-parser',
+        wave_id: 'wave-b01',
+        blame: 'agent',
+        event_type: 'role_metrics',
+        role: 'verifier',
+        minutes_spent: 15,
+        rare_case_runaways: 0,
+        false_completion: false,
+        guessed_claims: 0,
+        realism: 'real_api',
+      },
+    ]);
+    const axis = report.roles.verifier.axes.find((a) => a.key === 'stop_timing');
+    assert.equal(report.roles.verifier.metrics.minutes_spent, 15);
+    assert.equal(axis.score, 25);
+    assert.equal(axis.severity, 'ok');
+  });
 });
 
 describe('axis 返却形', () => {

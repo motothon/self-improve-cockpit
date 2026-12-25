@@ -327,6 +327,46 @@ describe('デモデータ結合と不変性', () => {
     assert.ok(bench.history.series.every((s) => s.category === 'bench'));
   });
 
+  test('scope=work では history.benchmarks からベンチ案件を除外し、scope=bench ではベンチ案件のみ残す', () => {
+    const ws = loadDemoWorkspace();
+    assert.ok(ws.benchmarks.some((b) => b.project_id === 'bench-parser' || /bench-parser/.test(String(b.repo))));
+    assert.ok(ws.benchmarks.some((b) => b.project_id === 'bench-docs-tool' || /bench-docs-tool/.test(String(b.repo))));
+
+    const work = buildDashboardData(ws, { scope: 'work' });
+    assert.ok(
+      work.history.benchmarks.every((b) => {
+        const id = b.project_id ?? b.repo_name ?? '';
+        const repo = String(b.repo ?? '');
+        return id === 'demo-web-app' || repo.includes('demo-web-app');
+      }),
+    );
+    assert.ok(!work.history.benchmarks.some((b) => {
+      const id = b.project_id ?? b.repo_name ?? '';
+      const repo = String(b.repo ?? '');
+      return id === 'bench-parser' || id === 'bench-docs-tool' || repo.includes('bench-parser') || repo.includes('bench-docs-tool');
+    }));
+
+    const bench = buildDashboardData(ws, { scope: 'bench' });
+    assert.ok(bench.history.benchmarks.length > 0);
+    assert.ok(
+      bench.history.benchmarks.every((b) => {
+        const id = b.project_id ?? b.repo_name ?? '';
+        const repo = String(b.repo ?? '');
+        return (
+          id === 'bench-parser' ||
+          id === 'bench-docs-tool' ||
+          repo.includes('bench-parser') ||
+          repo.includes('bench-docs-tool')
+        );
+      }),
+    );
+    assert.ok(!bench.history.benchmarks.some((b) => {
+      const id = b.project_id ?? b.repo_name ?? '';
+      const repo = String(b.repo ?? '');
+      return id === 'demo-web-app' || repo.includes('demo-web-app');
+    }));
+  });
+
   test('入力ワークスペースをミューテートしない', () => {
     const ws = loadDemoWorkspace();
     const snapshot = JSON.stringify(ws);

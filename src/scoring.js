@@ -93,7 +93,7 @@ const ROLE_AXIS_DEFS = {
     {
       key: 'stop_timing',
       label: '止めどき',
-      formula: 'minutes_spent<=15 ? 25 : 25 - ceil((minutes-15)/10)*5 - rare_case_runaways*10',
+      formula: '(minutes_spent<=15 ? 25 : 25 - ceil((minutes-15)/10)*5) - rare_case_runaways*10',
       compute: (m) => stopTimingScore(num(m.minutes_spent), num(m.rare_case_runaways)),
       evidenceKeys: ['minutes_spent', 'rare_case_runaways'],
     },
@@ -136,7 +136,7 @@ export function realismScore(realism) {
   if (typeof realism === 'number' && Number.isFinite(realism)) {
     return clampAxis(realism);
   }
-  if (typeof realism === 'string' && Object.prototype.hasOwnProperty.call(REALISM_SCORES, realism)) {
+  if (typeof realism === 'string' && Object.hasOwn(REALISM_SCORES, realism)) {
     return REALISM_SCORES[realism];
   }
   return 0;
@@ -234,6 +234,11 @@ function mergeAgentMetrics(role, events) {
 
   for (const event of events) {
     for (const key of ROLE_COUNT_FIELDS[role]) {
+      // minutes_spent は Wave 横断で合算すると誤減点になるため、最悪（最大）値を代表にする。
+      if (role === 'verifier' && key === 'minutes_spent') {
+        merged.minutes_spent = Math.max(merged.minutes_spent, num(event.minutes_spent));
+        continue;
+      }
       merged[key] += num(event[key]);
     }
     if (role === 'verifier') {
