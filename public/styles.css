@@ -25,6 +25,11 @@
   box-sizing: border-box;
 }
 
+/* author の display 指定が UA の [hidden] を上書きしないようにする */
+[hidden] {
+  display: none !important;
+}
+
 body {
   margin: 0;
   min-height: 100vh;
