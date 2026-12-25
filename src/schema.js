@@ -1,0 +1,267 @@
+export const CATEGORIES = ['work', 'bench'];
+export const BLAMES = ['agent', 'pl_brief', 'env'];
+export const EVENT_TYPES = [
+  'outcome',
+  'role_metrics',
+  'ablation',
+  'mini_bench',
+  'decision',
+  'verification',
+];
+export const OUTCOMES = ['prevented', 'false_positive', 'missed', 'rework'];
+export const ROLES = ['implementer', 'reviewer', 'verifier'];
+export const DECISION_ACTIONS = ['promote', 'prune', 'tier1_graduate', 'defer'];
+export const AUTO_TEST_VALUES = ['PASS', 'FAIL', 'SKIP'];
+export const LIVE_CHECK_VALUES = ['未確認', 'API済', 'UI済'];
+export const REALISM_LEVELS = ['real_ui', 'real_api', 'mock', 'none'];
+
+export const COMMON_KEYS = [
+  'ts',
+  'project_id',
+  'wave_id',
+  'category',
+  'domain_tag',
+  'model_version',
+  'rubric_version',
+  'blame',
+  'event_type',
+];
+
+export const ROLE_COUNT_FIELDS = {
+  implementer: [
+    'regression_count',
+    'extra_rounds',
+    'out_of_scope_edits',
+    'leftover_artifacts',
+    'timebox_overruns',
+    'excess_exploration',
+    'missing_handoff_steps',
+  ],
+  reviewer: [
+    'total_findings',
+    'accepted_findings',
+    'missed_must',
+    'missed_should',
+    'downgraded_must',
+    'ungrounded_claims',
+    'verbose_outputs',
+    'duplicate_findings',
+  ],
+  verifier: [
+    'escaped_bugs',
+    'false_rejections',
+    'minutes_spent',
+    'rare_case_runaways',
+    'guessed_claims',
+  ],
+};
+
+// これらのキーは数値らしい文字列でも文字列のまま扱う（CLI の型変換で使用）。
+export const STRING_KEYS = new Set([
+  ...COMMON_KEYS,
+  'lesson_id',
+  'tag',
+  'outcome',
+  'evidence_ref',
+  'note',
+  'blame_reason',
+  'role',
+  'rule_id',
+  'replaced_rule_id',
+  'action',
+  'auto_test',
+  'live_check',
+  'realism',
+  'trace_sample',
+]);
+
+const ISO_8601 =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
+
+export function isNonEmptyString(v) {
+  return typeof v === 'string' && v.trim() !== '';
+}
+
+function isNonNegativeNumber(v) {
+  return typeof v === 'number' && Number.isFinite(v) && v >= 0;
+}
+
+function daysInMonth(year, month) {
+  return new Date(Date.UTC(year, month, 0)).getUTCDate();
+}
+
+export function isIso8601(v) {
+  if (typeof v !== 'string') return false;
+  const m = ISO_8601.exec(v);
+  if (!m) return false;
+  const [, y, mo, d, h, mi, s] = m;
+  const year = Number(y);
+  const month = Number(mo);
+  if (month < 1 || month > 12) return false;
+  if (Number(d) < 1 || Number(d) > daysInMonth(year, month)) return false;
+  if (Number(h) > 23 || Number(mi) > 59) return false;
+  if (s !== undefined && Number(s) > 59) return false;
+  return !Number.isNaN(Date.parse(v));
+}
+
+const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+/**
+ * ファイル名に埋め込まれる識別子（project_id / wave_id）の安全性を検証する。
+ * 問題があればエラーメッセージ、なければ null を返す。
+ */
+export function validatePathSegment(name, value) {
+  if (!isNonEmptyString(value)) return `${name} は必須の文字列です`;
+  if (value.includes('..') || value.includes('/') || value.includes('\\')) {
+    return `${name} にパストラバーサル文字（.. / \\）は使えません: ${JSON.stringify(value)}`;
+  }
+  if (value.length > 100) return `${name} は100文字以内にしてください`;
+  if (!SAFE_ID.test(value)) {
+    return `${name} は英数字・ハイフン・アンダースコア・ドットのみ使用でき、先頭は英数字にしてください: ${JSON.stringify(value)}`;
+  }
+  return null;
+}
+
+function checkEnum(errors, key, value, allowed) {
+  if (!allowed.includes(value)) {
+    errors.push(`${key} は ${allowed.join(' | ')} のいずれかである必要があります（実際: ${JSON.stringify(value)}）`);
+  }
+}
+
+function requireString(errors, event, key) {
+  if (!isNonEmptyString(event[key])) errors.push(`必須キー ${key} がありません`);
+}
+
+function checkOptionalCount(errors, event, key) {
+  if (event[key] === undefined) return;
+  if (!isNonNegativeNumber(event[key])) {
+    errors.push(`${key} は 0 以上の数値である必要があります（実際: ${JSON.stringify(event[key])}）`);
+  }
+}
+
+function checkRate(errors, event, key) {
+  const v = event[key];
+  if (typeof v !== 'number' || !Number.isFinite(v)) {
+    errors.push(`必須キー ${key} は数値である必要があります`);
+  } else if (v < 0 || v > 100) {
+    errors.push(`${key} は 0..100 の範囲である必要があります（実際: ${v}）`);
+  }
+}
+
+function validateByType(errors, event) {
+  switch (event.event_type) {
+    case 'outcome': {
+      requireString(errors, event, 'lesson_id');
+      requireString(errors, event, 'tag');
+      if (!isNonEmptyString(event.outcome)) {
+        errors.push('必須キー outcome がありません');
+      } else {
+        checkEnum(errors, 'outcome', event.outcome, OUTCOMES);
+      }
+      if (event.blame !== undefined && event.blame !== 'agent' && !isNonEmptyString(event.blame_reason)) {
+        errors.push('blame が agent 以外の outcome には blame_reason（1行の根拠）が必要です');
+      }
+      break;
+    }
+    case 'role_metrics': {
+      if (!isNonEmptyString(event.role)) {
+        errors.push('必須キー role がありません');
+        break;
+      }
+      checkEnum(errors, 'role', event.role, ROLES);
+      if (!ROLES.includes(event.role)) break;
+      for (const key of ROLE_COUNT_FIELDS[event.role]) checkOptionalCount(errors, event, key);
+      if (event.role === 'verifier') {
+        const r = event.realism;
+        if (r !== undefined) {
+          const okNumber = typeof r === 'number' && Number.isFinite(r) && r >= 0 && r <= 25;
+          if (!okNumber && !REALISM_LEVELS.includes(r)) {
+            errors.push(`realism は ${REALISM_LEVELS.join(' | ')} または 0..25 の数値である必要があります`);
+          }
+        }
+        if (event.false_completion !== undefined && typeof event.false_completion !== 'boolean') {
+          errors.push('false_completion は boolean である必要があります');
+        }
+      }
+      break;
+    }
+    case 'ablation': {
+      requireString(errors, event, 'rule_id');
+      for (const key of ['base_score', 'with_rule_score']) {
+        if (typeof event[key] !== 'number' || !Number.isFinite(event[key])) {
+          errors.push(`必須キー ${key} は数値である必要があります`);
+        }
+      }
+      if (!Number.isInteger(event.n) || event.n < 1) {
+        errors.push('必須キー n は 1 以上の整数である必要があります');
+      }
+      break;
+    }
+    case 'mini_bench': {
+      checkRate(errors, event, 'base_pass_rate');
+      checkRate(errors, event, 'hidden_pass_rate');
+      checkRate(errors, event, 'work_pass_rate');
+      if (typeof event.model_updated !== 'boolean') {
+        errors.push('必須キー model_updated は boolean である必要があります');
+      }
+      break;
+    }
+    case 'verification': {
+      if (!isNonEmptyString(event.auto_test)) errors.push('必須キー auto_test がありません');
+      else checkEnum(errors, 'auto_test', event.auto_test, AUTO_TEST_VALUES);
+      if (!isNonEmptyString(event.live_check)) errors.push('必須キー live_check がありません');
+      else checkEnum(errors, 'live_check', event.live_check, LIVE_CHECK_VALUES);
+      break;
+    }
+    case 'decision': {
+      requireString(errors, event, 'rule_id');
+      if (!isNonEmptyString(event.action)) errors.push('必須キー action がありません');
+      else checkEnum(errors, 'action', event.action, DECISION_ACTIONS);
+      if (event.char_delta !== undefined && !(typeof event.char_delta === 'number' && Number.isFinite(event.char_delta))) {
+        errors.push('char_delta は数値である必要があります');
+      }
+      break;
+    }
+    default:
+      break;
+  }
+}
+
+/**
+ * イベントオブジェクトを検証し、エラーメッセージの配列を返す（空配列なら正常）。
+ * 共通必須キー・列挙値・event_type ごとの必須キーを確認する。
+ */
+export function validateEvent(event) {
+  if (event === null || typeof event !== 'object' || Array.isArray(event)) {
+    return ['イベントは JSON オブジェクトである必要があります'];
+  }
+  const errors = [];
+  for (const key of COMMON_KEYS) {
+    if (event[key] === undefined || event[key] === null || event[key] === '') {
+      errors.push(`必須キー ${key} がありません`);
+    }
+  }
+  if (event.ts !== undefined && event.ts !== null && event.ts !== '' && !isIso8601(event.ts)) {
+    errors.push(`ts は ISO-8601 形式である必要があります（実際: ${JSON.stringify(event.ts)}）`);
+  }
+  for (const key of ['project_id', 'wave_id', 'domain_tag', 'model_version', 'rubric_version']) {
+    if (event[key] !== undefined && event[key] !== null && event[key] !== '' && !isNonEmptyString(event[key])) {
+      errors.push(`${key} は空でない文字列である必要があります`);
+    }
+  }
+  if (isNonEmptyString(event.category)) checkEnum(errors, 'category', event.category, CATEGORIES);
+  else if (event.category !== undefined && event.category !== null && event.category !== '') {
+    errors.push('category は work | bench のいずれかである必要があります');
+  }
+  if (isNonEmptyString(event.blame)) checkEnum(errors, 'blame', event.blame, BLAMES);
+  else if (event.blame !== undefined && event.blame !== null && event.blame !== '') {
+    errors.push('blame は agent | pl_brief | env のいずれかである必要があります');
+  }
+  if (isNonEmptyString(event.event_type)) {
+    checkEnum(errors, 'event_type', event.event_type, EVENT_TYPES);
+    if (EVENT_TYPES.includes(event.event_type)) validateByType(errors, event);
+  } else if (event.event_type !== undefined && event.event_type !== null && event.event_type !== '') {
+    errors.push('event_type は文字列である必要があります');
+  }
+  return errors;
+}
