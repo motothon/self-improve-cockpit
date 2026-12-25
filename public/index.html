@@ -7,11 +7,99 @@
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
-    <main>
-      <h1>self-improve-cockpit</h1>
-      <p>ローカル API サーバ（SIC-3）。4タブ UI は SIC-4 で追加します。</p>
-      <p><a href="/api/health">/api/health</a></p>
-    </main>
+    <div id="app">
+      <header class="app-header" id="app-header">
+        <div class="brand-block">
+          <p class="brand">self-improve-cockpit</p>
+          <p class="brand-sub">エージェント自己改善の可視化</p>
+        </div>
+
+        <div class="header-controls" role="group" aria-label="モードとフィルタ">
+          <label class="control">
+            <span class="control-label">モード</span>
+            <select id="mode-select" aria-label="モード">
+              <option value="demo">デモ</option>
+              <option value="live">実ファイル</option>
+            </select>
+          </label>
+          <label class="control">
+            <span class="control-label">横断フィルタ</span>
+            <select id="scope-select" aria-label="横断フィルタ">
+              <option value="all">全プロジェクト横断</option>
+              <option value="work">実務のみ</option>
+              <option value="bench">ベンチのみ</option>
+              <option value="__project__">個別案件</option>
+            </select>
+          </label>
+          <label class="control" id="project-control" hidden>
+            <span class="control-label">案件</span>
+            <select id="project-select" aria-label="個別案件"></select>
+          </label>
+          <button type="button" id="warnings-badge" class="warnings-badge" hidden aria-label="パース警告へ移動">
+            警告 <span id="warnings-badge-count">0</span>
+          </button>
+          <button type="button" id="config-open" class="icon-btn" aria-label="設定を開く" title="設定">
+            ⚙
+          </button>
+        </div>
+      </header>
+
+      <div id="global-banner" class="global-banner" hidden role="status"></div>
+      <div id="global-error" class="global-error" hidden role="alert"></div>
+
+      <nav class="tab-nav" role="tablist" aria-label="メインタブ">
+        <button type="button" class="tab-btn is-active" role="tab" aria-selected="true" data-tab="field" id="tab-btn-field">
+          いま見るべき現場
+        </button>
+        <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="roles" id="tab-btn-roles">
+          3役の通信簿
+        </button>
+        <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="history" id="tab-btn-history">
+          推移と素モデル比較
+        </button>
+        <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="inventory" id="tab-btn-inventory">
+          ルール棚卸し
+        </button>
+      </nav>
+
+      <main>
+        <section id="panel-field" class="tab-panel is-active" role="tabpanel" aria-labelledby="tab-btn-field"></section>
+        <section id="panel-roles" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-roles" hidden></section>
+        <section id="panel-history" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-history" hidden></section>
+        <section id="panel-inventory" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-inventory" hidden></section>
+      </main>
+    </div>
+
+    <dialog id="config-dialog" class="config-dialog" aria-labelledby="config-title">
+      <form method="dialog" id="config-form">
+        <header class="dialog-header">
+          <h2 id="config-title">設定</h2>
+          <button type="submit" value="cancel" class="icon-btn" aria-label="閉じる" formnovalidate>×</button>
+        </header>
+        <div class="dialog-body">
+          <p class="hint">監視パスと文字数上限（GET/PUT /api/config）</p>
+          <label class="field">
+            <span>global_rules_path</span>
+            <input id="cfg-global-rules" name="global_rules_path" type="text" autocomplete="off" required />
+          </label>
+          <label class="field">
+            <span>repo_paths（1行1パス）</span>
+            <textarea id="cfg-repo-paths" name="repo_paths" rows="4" spellcheck="false" required></textarea>
+          </label>
+          <label class="field">
+            <span>char_limit</span>
+            <input id="cfg-char-limit" name="char_limit" type="number" min="1" step="1" required />
+          </label>
+          <p id="config-error" class="form-error" hidden role="alert"></p>
+          <p id="config-success" class="form-success" hidden role="status"></p>
+        </div>
+        <footer class="dialog-footer">
+          <button type="submit" value="cancel" class="btn ghost" formnovalidate>キャンセル</button>
+          <button type="button" id="config-save" class="btn primary">保存</button>
+        </footer>
+      </form>
+    </dialog>
+
     <script type="module" src="/app.js"></script>
   </body>
 </html>
