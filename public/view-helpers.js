@@ -231,3 +231,115 @@ export function shortWarningFile(file) {
   if (parts.length <= 2) return parts.join('/') || raw;
   return parts.slice(-2).join('/');
 }
+
+/**
+ * ダッシュボード応答の projects を id 付き配列へ正規化する。
+ * @param {unknown} projects
+ * @returns {Array<{ id: string }>}
+ */
+export function normalizeProjectList(projects) {
+  if (!Array.isArray(projects)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const row of projects) {
+    const id = row && typeof row === 'object' ? row.id : null;
+    if (typeof id !== 'string' || !id || seen.has(id)) continue;
+    seen.add(id);
+    out.push({ ...row, id });
+  }
+  return out;
+}
+
+/**
+ * 全案件候補を更新してよい応答か。
+ * scope=all かつ project 未指定のときだけ true（フィルタ後の projects で上書きしない）。
+ * @param {{ scope?: string | null, project?: string | null }} params
+ * @returns {boolean}
+ */
+export function shouldReplaceAllProjects(params = {}) {
+  const scope = params.scope ?? 'all';
+  const project = params.project ?? null;
+  return scope === 'all' && (project == null || project === '');
+}
+
+/**
+ * 全案件候補リストを更新する。フィルタ付き応答では prev を維持する。
+ * @param {unknown} prev
+ * @param {unknown} responseProjects
+ * @param {{ scope?: string | null, project?: string | null }} params
+ * @returns {Array<{ id: string }>}
+ */
+export function updateAllProjects(prev, responseProjects, params = {}) {
+  if (shouldReplaceAllProjects(params)) {
+    return normalizeProjectList(responseProjects);
+  }
+  return normalizeProjectList(prev);
+}
+
+/**
+ * 選択中案件 id を候補から解決する。preferred が無ければ先頭、候補なしは null。
+ * @param {unknown} allProjects
+ * @param {string | null | undefined} preferredId
+ * @returns {string | null}
+ */
+export function resolveSelectedProjectId(allProjects, preferredId) {
+  const list = normalizeProjectList(allProjects);
+  if (list.length === 0) return null;
+  if (typeof preferredId === 'string' && preferredId && list.some((p) => p.id === preferredId)) {
+    return preferredId;
+  }
+  return list[0].id;
+}
+
+/**
+ * モード切替時の案件フィルタ状態リセット値。
+ * @returns {{ allProjects: [], selectedProject: null, scopeUi: 'all' }}
+ */
+export function resetProjectFilterOnModeChange() {
+  return {
+    allProjects: [],
+    selectedProject: null,
+    scopeUi: 'all',
+  };
+}
+
+/**
+ * リフト比較バーの幅 % を 0..100 にクランプする（負数・NaN 対策）。
+ * @param {unknown} value
+ * @param {unknown} max
+ * @returns {number}
+ */
+export function liftBarPercent(value, max) {
+  const v = typeof value === 'number' && Number.isFinite(value) ? value : 0;
+  const m = typeof max === 'number' && Number.isFinite(max) && max > 0 ? max : 1;
+  const pct = (v / m) * 100;
+  if (!Number.isFinite(pct) || pct < 0) return 0;
+  if (pct > 100) return 100;
+  return pct;
+}
+
+/**
+ * 1-in 1-out の rule_id 候補。書き戻し先が global_rules のため scope=global を優先し、
+ * 0 件のときだけフォールバックで全 placement から集める。
+ * @param {unknown} data dashboard
+ * @param {string | null | undefined} [excludeRuleId]
+ * @returns {string[]}
+ */
+export function collectOneInOneOutRuleIds(data, excludeRuleId = null) {
+  const placements = data && typeof data === 'object' ? data.inventory?.placements ?? {} : {};
+  const pick = (globalOnly) => {
+    const ids = new Set();
+    for (const key of PLACEMENT_LABELS) {
+      for (const item of placements[key] ?? []) {
+        if (!item?.rule_id) continue;
+        if (globalOnly && item.scope !== 'global') continue;
+        if (excludeRuleId && item.rule_id === excludeRuleId) continue;
+        ids.add(item.rule_id);
+      }
+    }
+    return [...ids].sort();
+  };
+  const globalIds = pick(true);
+  if (globalIds.length > 0) return globalIds;
+  return pick(false);
+}

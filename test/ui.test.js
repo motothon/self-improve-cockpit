@@ -5,16 +5,23 @@ import {
   autoTestTone,
   charBudgetPercent,
   classifyDiffLine,
+  collectOneInOneOutRuleIds,
   escapeHtml,
   errorMessageFromBody,
   flattenApprovalQueue,
   formatLiftPt,
+  liftBarPercent,
   liveCheckTone,
   modelUpdateMarkerXs,
+  normalizeProjectList,
   overallScoreFromTotals,
+  resetProjectFilterOnModeChange,
+  resolveSelectedProjectId,
   seriesToSvgCoords,
   severityForScore,
   shortWarningFile,
+  shouldReplaceAllProjects,
+  updateAllProjects,
 } from '../public/view-helpers.js';
 
 async function listenEphemeral(app) {
@@ -163,6 +170,103 @@ describe('view-helpers: format / classify / budget', () => {
   });
 });
 
+describe('view-helpers: 個別案件候補リスト保持', () => {
+  const allThree = [
+    { id: 'bench-docs-tool', record_count: 1 },
+    { id: 'bench-parser', record_count: 1 },
+    { id: 'demo-web-app', record_count: 1 },
+  ];
+
+  test('scope=all かつ project 未指定の応答だけで全候補を更新する', () => {
+    assert.equal(shouldReplaceAllProjects({ scope: 'all', project: null }), true);
+    assert.equal(shouldReplaceAllProjects({ scope: 'all', project: '' }), true);
+    assert.equal(shouldReplaceAllProjects({ scope: 'all', project: 'demo-web-app' }), false);
+    assert.equal(shouldReplaceAllProjects({ scope: 'work', project: null }), false);
+    assert.equal(shouldReplaceAllProjects({ scope: 'bench', project: null }), false);
+
+    const fromAll = updateAllProjects([], allThree, { scope: 'all', project: null });
+    assert.deepEqual(
+      fromAll.map((p) => p.id),
+      ['bench-docs-tool', 'bench-parser', 'demo-web-app'],
+    );
+  });
+
+  test('project 指定応答では他候補が消えない', () => {
+    const prev = normalizeProjectList(allThree);
+    const filtered = updateAllProjects(prev, [{ id: 'demo-web-app' }], {
+      scope: 'all',
+      project: 'demo-web-app',
+    });
+    assert.deepEqual(
+      filtered.map((p) => p.id),
+      ['bench-docs-tool', 'bench-parser', 'demo-web-app'],
+    );
+    assert.equal(resolveSelectedProjectId(filtered, 'demo-web-app'), 'demo-web-app');
+    assert.equal(resolveSelectedProjectId(filtered, 'missing'), 'bench-docs-tool');
+  });
+
+  test('scope=work / bench 応答でも他候補が消えない', () => {
+    const prev = normalizeProjectList(allThree);
+    const afterWork = updateAllProjects(prev, [{ id: 'demo-web-app' }], {
+      scope: 'work',
+      project: null,
+    });
+    assert.deepEqual(
+      afterWork.map((p) => p.id),
+      ['bench-docs-tool', 'bench-parser', 'demo-web-app'],
+    );
+    const afterBench = updateAllProjects(afterWork, [{ id: 'bench-parser' }], {
+      scope: 'bench',
+      project: null,
+    });
+    assert.deepEqual(
+      afterBench.map((p) => p.id),
+      ['bench-docs-tool', 'bench-parser', 'demo-web-app'],
+    );
+  });
+
+  test('モード切替時は候補と選択と scopeUi をリセットする', () => {
+    const reset = resetProjectFilterOnModeChange();
+    assert.deepEqual(reset.allProjects, []);
+    assert.equal(reset.selectedProject, null);
+    assert.equal(reset.scopeUi, 'all');
+  });
+
+  test('liftBarPercent は負数・NaN を 0..100 にクランプする', () => {
+    assert.equal(liftBarPercent(50, 100), 50);
+    assert.equal(liftBarPercent(-10, 100), 0);
+    assert.equal(liftBarPercent(200, 100), 100);
+    assert.equal(liftBarPercent(Number.NaN, 100), 0);
+    assert.equal(liftBarPercent(10, 0), 100);
+  });
+
+  test('collectOneInOneOutRuleIds は global を優先し 0 件ならフォールバック', () => {
+    const data = {
+      inventory: {
+        placements: {
+          プロンプト必須: [
+            { rule_id: 'R-global', scope: 'global' },
+            { rule_id: 'R-repo', scope: 'repo' },
+          ],
+          仕組み化へ: [],
+          素で合格: [{ rule_id: 'R-base', scope: 'global' }],
+        },
+      },
+    };
+    assert.deepEqual(collectOneInOneOutRuleIds(data, 'R-global'), ['R-base']);
+    const onlyRepo = {
+      inventory: {
+        placements: {
+          プロンプト必須: [{ rule_id: 'R-repo', scope: 'repo' }],
+          仕組み化へ: [],
+          素で合格: [],
+        },
+      },
+    };
+    assert.deepEqual(collectOneInOneOutRuleIds(onlyRepo, null), ['R-repo']);
+  });
+});
+
 describe('静的配信: index.html / styles.css / app.js', () => {
   test('HTTP 経由で 200 を返し、主要要素と ESM モジュールが存在する', async () => {
     const app = createServer();
@@ -178,6 +282,7 @@ describe('静的配信: index.html / styles.css / app.js', () => {
       assert.match(indexHtml, /id="mode-select"/);
       assert.match(indexHtml, /id="scope-select"/);
       assert.match(indexHtml, /id="config-dialog"/);
+      assert.match(indexHtml, /formnovalidate/);
       assert.match(indexHtml, /data-tab="field"/);
       assert.match(indexHtml, /data-tab="roles"/);
       assert.match(indexHtml, /data-tab="history"/);
@@ -203,6 +308,8 @@ describe('静的配信: index.html / styles.css / app.js', () => {
       const helpers = await helpersRes.text();
       assert.match(helpers, /export function severityForScore/);
       assert.match(helpers, /export function escapeHtml/);
+      assert.match(helpers, /export function updateAllProjects/);
+      assert.match(helpers, /export function resolveSelectedProjectId/);
 
       const apiRes = await fetch(`${base}/api.js`);
       assert.equal(apiRes.status, 200);

@@ -74,7 +74,7 @@
       <form method="dialog" id="config-form">
         <header class="dialog-header">
           <h2 id="config-title">設定</h2>
-          <button type="submit" value="cancel" class="icon-btn" aria-label="閉じる">×</button>
+          <button type="submit" value="cancel" class="icon-btn" aria-label="閉じる" formnovalidate>×</button>
         </header>
         <div class="dialog-body">
           <p class="hint">監視パスと文字数上限（GET/PUT /api/config）</p>
@@ -94,7 +94,7 @@
           <p id="config-success" class="form-success" hidden role="status"></p>
         </div>
         <footer class="dialog-footer">
-          <button type="submit" value="cancel" class="btn ghost">キャンセル</button>
+          <button type="submit" value="cancel" class="btn ghost" formnovalidate>キャンセル</button>
           <button type="button" id="config-save" class="btn primary">保存</button>
         </footer>
       </form>

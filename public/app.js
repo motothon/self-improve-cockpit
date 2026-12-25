@@ -12,21 +12,27 @@ import {
   autoTestTone,
   charBudgetPercent,
   classifyDiffLine,
+  collectOneInOneOutRuleIds,
   flattenApprovalQueue,
   formatLiftPt,
+  liftBarPercent,
   liveCheckTone,
   modelUpdateMarkerXs,
   overallScoreFromTotals,
+  resetProjectFilterOnModeChange,
+  resolveSelectedProjectId,
   seriesToSvgCoords,
   severityForScore,
   shortWarningFile,
+  updateAllProjects,
 } from './view-helpers.js';
 
-/** @type {{ mode: string, scope: string, project: string | null }} */
 const state = {
   mode: 'demo',
   scope: 'all',
   project: null,
+  /** @type {Array<{ id: string }>} フィルタ非依存の全案件候補 */
+  allProjects: [],
   dashboard: null,
   selectedProposalId: null,
   selectedRole: 'implementer',
@@ -36,7 +42,10 @@ const state = {
   previewError: null,
   applyError: null,
   applyNotice: null,
+  /** @type {{ action: string, rule_id: string, text: string } | null} */
+  oiooDraft: null,
   loading: false,
+  requestSeq: 0,
 };
 
 const els = {
@@ -137,8 +146,7 @@ function syncProjectControl() {
   setHidden(els.projectControl, !useProject);
 }
 
-function fillProjectOptions(projects) {
-  const prev = els.projectSelect.value;
+function fillProjectOptions(projects, preferredId) {
   clear(els.projectSelect);
   const list = Array.isArray(projects) ? projects : [];
   if (list.length === 0) {
@@ -150,19 +158,21 @@ function fillProjectOptions(projects) {
     if (!id) continue;
     els.projectSelect.appendChild(h('option', { value: id, textContent: id }));
   }
-  if (prev && [...els.projectSelect.options].some((o) => o.value === prev)) {
-    els.projectSelect.value = prev;
-  } else {
-    els.projectSelect.value = list[0].id;
-  }
+  const selected = resolveSelectedProjectId(list, preferredId ?? els.projectSelect.value);
+  if (selected) els.projectSelect.value = selected;
 }
 
 async function reloadDashboard({ preserveBanner = false } = {}) {
+  const seq = ++state.requestSeq;
   state.loading = true;
   if (!preserveBanner) showBanner('');
   const params =
     els.scopeSelect.value === '__project__'
-      ? { mode: state.mode, scope: 'all', project: els.projectSelect.value || null }
+      ? {
+          mode: state.mode,
+          scope: 'all',
+          project: els.projectSelect.value || state.project || null,
+        }
       : { mode: state.mode, scope: els.scopeSelect.value, project: null };
 
   state.mode = params.mode;
@@ -170,6 +180,7 @@ async function reloadDashboard({ preserveBanner = false } = {}) {
   state.project = params.project;
 
   const result = await fetchDashboard(params);
+  if (seq !== state.requestSeq) return;
   state.loading = false;
   if (!result.ok) {
     showBanner(result.error.message, true);
@@ -177,9 +188,18 @@ async function reloadDashboard({ preserveBanner = false } = {}) {
   }
 
   const data = result.data;
-  fillProjectOptions(data.projects);
-  if (els.scopeSelect.value === '__project__' && !els.projectSelect.value && data.projects?.[0]?.id) {
-    els.projectSelect.value = data.projects[0].id;
+  // API の projects はフィルタ後。全候補は unfiltered 応答のときだけ更新する。
+  state.allProjects = updateAllProjects(state.allProjects, data.projects, {
+    scope: params.scope,
+    project: params.project,
+  });
+  const preferred =
+    els.scopeSelect.value === '__project__'
+      ? params.project || els.projectSelect.value || state.project
+      : els.projectSelect.value || state.project;
+  fillProjectOptions(state.allProjects, preferred);
+  if (els.scopeSelect.value === '__project__') {
+    state.project = els.projectSelect.value || null;
   }
 
   state.dashboard = data;
@@ -395,6 +415,7 @@ function renderApprovalPane(data) {
       state.previewError = null;
       state.applyError = null;
       state.applyNotice = null;
+      state.oiooDraft = null;
       renderAll();
     });
     left.appendChild(btn);
@@ -485,23 +506,28 @@ function renderLiftBars(proposal) {
       liftLabel ? h('span', { className: 'lift-value', textContent: liftLabel }) : null,
     ]);
   }
-  const base = typeof ba.base_score === 'number' ? ba.base_score : 0;
-  const withRule = typeof ba.with_rule_score === 'number' ? ba.with_rule_score : 0;
+  const base = typeof ba.base_score === 'number' && Number.isFinite(ba.base_score) ? ba.base_score : 0;
+  const withRule =
+    typeof ba.with_rule_score === 'number' && Number.isFinite(ba.with_rule_score)
+      ? ba.with_rule_score
+      : 0;
   const max = Math.max(100, base, withRule, 1);
+  const basePct = liftBarPercent(base, max);
+  const withPct = liftBarPercent(withRule, max);
   return h('div', { className: 'lift-bar' }, [
     h('div', { textContent: '素モデル比較' }),
     h('div', { className: 'lift-track' }, [
       h('div', {}, [
         h('div', { className: 'muted', textContent: `base ${base}` }),
         h('div', { className: 'lift-fill' }, [
-          h('i', { style: `width:${(base / max) * 100}%` }),
+          h('i', { style: `width:${basePct}%` }),
         ]),
       ]),
       h('div', { className: 'lift-value', textContent: liftLabel || '+0pt' }),
       h('div', {}, [
         h('div', { className: 'muted', textContent: `with ${withRule}` }),
         h('div', { className: 'lift-fill with' }, [
-          h('i', { style: `width:${(withRule / max) * 100}%` }),
+          h('i', { style: `width:${withPct}%` }),
         ]),
       ]),
     ]),
@@ -544,20 +570,6 @@ function renderDiff(diffText) {
   return pre;
 }
 
-function collectRuleOptions(data) {
-  const ids = new Set();
-  const placements = data.inventory?.placements ?? {};
-  for (const key of PLACEMENT_LABELS) {
-    for (const item of placements[key] ?? []) {
-      if (item?.rule_id) ids.add(item.rule_id);
-    }
-  }
-  for (const item of flattenApprovalQueue(data.approval_queue)) {
-    if (item?.target_rule_id) ids.add(item.target_rule_id);
-  }
-  return [...ids].sort();
-}
-
 function renderOneInOneOutForm(proposal, data) {
   const form = h('div', { className: 'gate-form' });
   form.appendChild(
@@ -567,20 +579,23 @@ function renderOneInOneOutForm(proposal, data) {
     }),
   );
 
+  const draft = state.oiooDraft;
   const actionSelect = h('select', { id: 'oioo-action', 'aria-label': '1-in 1-out action' }, [
     h('option', { value: 'delete', textContent: 'delete（削除）' }),
     h('option', { value: 'compress', textContent: 'compress（圧縮）' }),
     h('option', { value: 'relocate', textContent: 'relocate（移動）' }),
   ]);
+  if (draft?.action) actionSelect.value = draft.action;
+
   const ruleSelect = h('select', { id: 'oioo-rule', 'aria-label': '対象ルール' });
-  for (const id of collectRuleOptions(data)) {
-    // 適用対象そのものを誤って消さないよう、提案の target は除外候補から外す
-    if (id && id !== proposal.target_rule_id) {
-      ruleSelect.appendChild(h('option', { value: id, textContent: id }));
-    }
+  const ruleIds = collectOneInOneOutRuleIds(data, proposal.target_rule_id);
+  for (const id of ruleIds) {
+    ruleSelect.appendChild(h('option', { value: id, textContent: id }));
   }
   if (ruleSelect.options.length === 0) {
     ruleSelect.appendChild(h('option', { value: '', textContent: '(ルールなし)' }));
+  } else if (draft?.rule_id && [...ruleSelect.options].some((o) => o.value === draft.rule_id)) {
+    ruleSelect.value = draft.rule_id;
   }
 
   const compressInput = h('textarea', {
@@ -588,6 +603,7 @@ function renderOneInOneOutForm(proposal, data) {
     rows: '3',
     placeholder: 'compress のとき圧縮後テキスト',
   });
+  if (draft?.text) compressInput.value = draft.text;
 
   form.appendChild(
     h('div', { className: 'field-row' }, [
@@ -609,6 +625,12 @@ function renderOneInOneOutForm(proposal, data) {
     if (action === 'compress') {
       one.text = compressInput.value;
     }
+    // 400 時にフォームを消さないよう下書きを保持してから適用する
+    state.oiooDraft = {
+      action,
+      rule_id,
+      text: compressInput.value ?? '',
+    };
     onApply(proposal.id, one);
   });
   form.appendChild(h('div', { className: 'btn-row' }, [applyBtn]));
@@ -637,9 +659,11 @@ async function onApply(proposalId, oneInOneOut) {
   const result = await applyProposal(proposalId, body);
   if (!result.ok) {
     state.applyError = result.error.message;
+    // 1-in 1-out 入力中の値は state.oiooDraft に残し、フォームを空に戻さない
     renderAll();
     return;
   }
+  state.oiooDraft = null;
   const data = result.data;
   const notice = data.dry_run
     ? `デモモード: ドライラン適用しました（projected ${data.projected_chars} / limit ${data.limit}）。実ファイルは変更していません。`
@@ -1258,14 +1282,32 @@ function wire() {
 
   els.modeSelect.addEventListener('change', () => {
     state.mode = els.modeSelect.value;
+    // 別モードに無い project で (案件なし) 固定にならないよう、全候補を取り直す
+    const reset = resetProjectFilterOnModeChange();
+    state.allProjects = reset.allProjects;
+    state.project = reset.selectedProject;
+    els.scopeSelect.value = reset.scopeUi;
+    state.scope = reset.scopeUi;
+    state.selectedWaveIndex = null;
+    syncProjectControl();
+    fillProjectOptions([], null);
     reloadDashboard();
   });
   els.scopeSelect.addEventListener('change', () => {
+    state.selectedWaveIndex = null;
     syncProjectControl();
+    if (els.scopeSelect.value === '__project__') {
+      fillProjectOptions(state.allProjects, state.project || els.projectSelect.value);
+      state.project = els.projectSelect.value || null;
+    }
     reloadDashboard();
   });
   els.projectSelect.addEventListener('change', () => {
-    if (els.scopeSelect.value === '__project__') reloadDashboard();
+    if (els.scopeSelect.value === '__project__') {
+      state.selectedWaveIndex = null;
+      state.project = els.projectSelect.value || null;
+      reloadDashboard();
+    }
   });
 
   els.warningsBadge.addEventListener('click', () => {
