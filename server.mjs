@@ -1,5 +1,5 @@
 import { createServer as createHttpServer } from 'node:http';
-import { readFileSync, writeFileSync, existsSync, statSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, realpathSync, statSync } from 'node:fs';
 import { extname, join, resolve, sep, relative, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildDashboardData, DEFAULT_CHAR_LIMIT } from './src/analytics.js';
@@ -11,6 +11,7 @@ import {
   previewChange,
   allowedRootsFromConfig,
   assertAllowedWritePath,
+  resolveSafeTarget,
 } from './src/writer.js';
 
 export const DEFAULT_HOST = '127.0.0.1';
@@ -137,6 +138,21 @@ async function readJsonBody(req, { maxBytes = 1_000_000 } = {}) {
   }
 }
 
+function assertJsonObject(body, label = 'リクエストボディ') {
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+    throw new WriterError(400, 'bad_request', `${label} は JSON オブジェクトである必要があります`);
+  }
+  return body;
+}
+
+function safeDecodeURIComponent(value) {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    throw new WriterError(400, 'bad_request', 'URL エンコードが不正です');
+  }
+}
+
 function parseUrl(req) {
   return new URL(req.url ?? '/', 'http://127.0.0.1');
 }
@@ -167,18 +183,37 @@ function loadDashboardWorkspace(config, mode) {
 }
 
 function safePublicPath(publicDir, urlPath) {
-  const decoded = decodeURIComponent(urlPath.split('?')[0]);
+  let decoded;
+  try {
+    decoded = safeDecodeURIComponent(urlPath.split('?')[0]);
+  } catch (err) {
+    if (err instanceof WriterError) return { error: err.statusCode === 400 ? 400 : 403 };
+    throw err;
+  }
   if (decoded.includes('\0')) return { error: 403 };
-  // URL の .. や絶対パスっぽい入力を先に拒否
+  // URL の .. や絶対パスっぽい入力を先に拒否（%2e%2e 復号後も含む）
   if (decoded.includes('..') || decoded.includes('\\')) return { error: 403 };
   const relativePart = decoded === '/' ? 'index.html' : decoded.replace(/^\//, '');
   if (relativePart.startsWith('/') || relativePart.includes('..')) return { error: 403 };
 
   const publicRoot = resolve(publicDir);
+  let publicReal;
+  try {
+    publicReal = realpathSync(publicRoot);
+  } catch {
+    return { error: 404 };
+  }
   const candidate = resolve(publicRoot, relativePart);
   const rel = relative(publicRoot, candidate);
   if (rel.startsWith('..') || isAbsolute(rel)) return { error: 403 };
-  return { path: candidate };
+
+  // 存在するパスは realpath が public 配下であること（外部 symlink を拒否）
+  const safeTarget = resolveSafeTarget(candidate);
+  if (safeTarget === null) return { error: 403 };
+  const prefix = publicReal.endsWith(sep) ? publicReal : publicReal + sep;
+  if (safeTarget !== publicReal && !safeTarget.startsWith(prefix)) return { error: 403 };
+
+  return { path: candidate, safeTarget };
 }
 
 /**
@@ -248,8 +283,8 @@ export function createServer(options = {}) {
     }
 
     if (req.method === 'PUT' && pathname === '/api/config') {
-      const body = await readJsonBody(req);
       try {
+        const body = assertJsonObject(await readJsonBody(req));
         const saved = saveConfig(body);
         sendJson(res, 200, saved);
       } catch (err) {
@@ -261,11 +296,17 @@ export function createServer(options = {}) {
 
     const proposalMatch = pathname.match(/^\/api\/proposals\/([^/]+)\/(preview|apply)$/);
     if (proposalMatch && req.method === 'POST') {
-      const proposalId = decodeURIComponent(proposalMatch[1]);
+      let proposalId;
+      try {
+        proposalId = safeDecodeURIComponent(proposalMatch[1]);
+      } catch (err) {
+        if (writerToHttp(res, err)) return;
+        throw err;
+      }
       const action = proposalMatch[2];
       let body = {};
       try {
-        body = await readJsonBody(req);
+        body = assertJsonObject(await readJsonBody(req));
       } catch (err) {
         if (writerToHttp(res, err)) return;
         throw err;
@@ -347,15 +388,38 @@ export function createServer(options = {}) {
       sendError(res, 404, 'not_found', 'public/ がありません');
       return;
     }
-    const safe = safePublicPath(publicDir, url.pathname);
+    // WHATWG URL は %2e%2e を正規化して隠すため、生の req.url で検査する
+    const rawPath = (req.url ?? '/').split('?')[0];
+    const safe = safePublicPath(publicDir, rawPath || url.pathname);
+    if (safe.error === 400) {
+      sendError(res, 400, 'bad_request', 'URL エンコードが不正です');
+      return;
+    }
     if (safe.error === 403) {
       sendError(res, 403, 'forbidden_path', '静的ファイルのパストラバーサルは拒否されます');
       return;
     }
+    if (safe.error === 404) {
+      sendError(res, 404, 'not_found', `ファイルが見つかりません: ${url.pathname}`);
+      return;
+    }
     const filePath = safe.path;
     if (!existsSync(filePath) || !statSync(filePath).isFile()) {
-      // index 以外の欠落は 404。ルートはプレースホルダを返してもよいが、public があれば通常配信。
       sendError(res, 404, 'not_found', `ファイルが見つかりません: ${url.pathname}`);
+      return;
+    }
+    // 配信直前にもう一度 realpath が public 配下であることを確認する
+    let realFile;
+    try {
+      realFile = realpathSync(filePath);
+    } catch {
+      sendError(res, 404, 'not_found', `ファイルが見つかりません: ${url.pathname}`);
+      return;
+    }
+    const publicReal = realpathSync(resolve(publicDir));
+    const prefix = publicReal.endsWith(sep) ? publicReal : publicReal + sep;
+    if (realFile !== publicReal && !realFile.startsWith(prefix)) {
+      sendError(res, 403, 'forbidden_path', '静的ファイルのパストラバーサルは拒否されます');
       return;
     }
     const body = readFileSync(filePath);

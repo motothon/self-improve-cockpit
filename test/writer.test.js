@@ -1,14 +1,16 @@
 import { strict as assert } from 'node:assert';
 import { createHash } from 'node:crypto';
 import {
+  cpSync,
+  existsSync,
   mkdtempSync,
   mkdirSync,
   readFileSync,
   readdirSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
-  cpSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -28,6 +30,7 @@ import {
   isAllowedWritePath,
   mutateRulesText,
   previewChange,
+  resolveSafeTarget,
 } from '../src/writer.js';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -85,8 +88,9 @@ describe('generateUnifiedDiff', () => {
 
 describe('evaluateCharGate 境界', () => {
   test('projected_chars === limit は許可（needs_one_in_one_out=false）', () => {
-    const before = 'abc';
-    const after = 'abcd';
+    // 末尾 LF 正規化後の文字数でゲートする
+    const before = 'ab';
+    const after = 'abc';
     const gate = evaluateCharGate({ beforeText: before, afterText: after, charLimit: 4 });
     assert.equal(gate.projected_chars, 4);
     assert.equal(gate.limit, 4);
@@ -94,7 +98,7 @@ describe('evaluateCharGate 境界', () => {
   });
 
   test('projected_chars === limit + 1 は needs_one_in_one_out=true', () => {
-    const gate = evaluateCharGate({ beforeText: 'a', afterText: 'abcde', charLimit: 4 });
+    const gate = evaluateCharGate({ beforeText: 'a', afterText: 'abcd', charLimit: 4 });
     assert.equal(gate.projected_chars, 5);
     assert.equal(gate.needs_one_in_one_out, true);
   });
@@ -133,6 +137,53 @@ describe('パス許可と原子的書き戻し', () => {
       () => assertAllowedWritePath(join(dir, 'outside.md'), [join(allowed, 'rules.md')]),
       (err) => err instanceof WriterError && err.statusCode === 403,
     );
+  });
+
+  test('許可ディレクトリ配下の外部向け symlink 経由は既存・未作成多段とも拒否', () => {
+    const dir = tempDir();
+    const allowed = join(dir, 'allowed');
+    const outside = join(dir, 'outside');
+    mkdirSync(allowed);
+    mkdirSync(outside);
+    const victim = join(outside, 'victim.md');
+    writeFileSync(victim, 'secret\n');
+    const beforeHash = hashFile(victim);
+    symlinkSync(outside, join(allowed, 'link-out'));
+
+    const existingViaLink = join(allowed, 'link-out', 'victim.md');
+    const nestedNew = join(allowed, 'link-out', 'newdir', 'new-evil.md');
+
+    assert.ok(resolveSafeTarget(existingViaLink).startsWith(outside));
+    assert.equal(isAllowedWritePath(existingViaLink, [allowed]), false);
+    assert.equal(isAllowedWritePath(nestedNew, [allowed]), false);
+    assert.throws(
+      () => assertAllowedWritePath(existingViaLink, [allowed]),
+      (err) => err instanceof WriterError && err.statusCode === 403,
+    );
+    assert.throws(
+      () => assertAllowedWritePath(nestedNew, [allowed]),
+      (err) => err instanceof WriterError && err.statusCode === 403,
+    );
+
+    assert.throws(
+      () =>
+        applyChange({
+          change: {
+            proposal: { id: 'prune:R-001', kind: 'prune', target_rule_id: 'R-001', projects: ['demo-web-app'] },
+            target_path: existingViaLink,
+            beforeText: 'secret\n',
+            afterText: 'hacked\n',
+            rule_id: 'R-001',
+          },
+          mode: 'live',
+          charLimit: 1000,
+          config: { global_rules_path: join(allowed, 'rules.md'), repo_paths: [allowed], char_limit: 1000 },
+          target_path: existingViaLink,
+        }),
+      (err) => err instanceof WriterError && err.statusCode === 403,
+    );
+    assert.equal(hashFile(victim), beforeHash);
+    assert.equal(existsSync(nestedNew), false);
   });
 
   test('atomicWriteFile は内容を置換し、失敗時用の一時ファイルを残さない', () => {
@@ -181,11 +232,12 @@ describe('applyChange 文字数ゲート', () => {
     const repo = join(dir, 'demo-web-app');
     mkdirSync(join(repo, 'runs'), { recursive: true });
     const file = join(dir, 'rules.md');
-    const before = 'abcd';
+    const before = 'abc';
     writeFileSync(file, before);
-    const after = 'abce';
+    const after = 'abe';
+    // 正規化後 'abe\n' = 4
     const limit = 4;
-    assert.equal(countChars(after), limit);
+    assert.equal(evaluateCharGate({ beforeText: before, afterText: after, charLimit: limit }).projected_chars, limit);
     const result = applyChange({
       change: {
         proposal: {
@@ -206,7 +258,7 @@ describe('applyChange 文字数ゲート', () => {
     });
     assert.equal(result.applied, true);
     assert.equal(result.dry_run, false);
-    assert.equal(readFileSync(file, 'utf8'), 'abce\n');
+    assert.equal(readFileSync(file, 'utf8'), 'abe\n');
   });
 
   test('delete / compress / relocate で limit 以下に収めれば 200 相当（例外なし）', () => {

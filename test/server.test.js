@@ -2,12 +2,14 @@ import { strict as assert } from 'node:assert';
 import { createHash } from 'node:crypto';
 import {
   cpSync,
+  existsSync,
   mkdtempSync,
   mkdirSync,
   readFileSync,
   readdirSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -323,6 +325,78 @@ describe('proposals preview/apply', () => {
     assert.equal(readFileSync(join(dir, 'global-rules.md'), 'utf8').includes('[R-009]'), true);
   });
 
+  test('許可ディレクトリ配下の外部向け symlink 経由の preview/apply は 403', async () => {
+    const dir = tempDir();
+    cpSync(join(DEMO_DATA_DIR, 'global-rules.md'), join(dir, 'global-rules.md'));
+    for (const name of ['demo-web-app', 'bench-parser', 'bench-docs-tool']) {
+      cpSync(join(DEMO_DATA_DIR, 'repos', name), join(dir, 'repos', name), { recursive: true });
+    }
+    const outside = join(dir, 'outside');
+    mkdirSync(outside);
+    const victim = join(outside, 'victim.md');
+    writeFileSync(victim, 'secret\n');
+    const beforeHash = hashFile(victim);
+    symlinkSync(outside, join(dir, 'link-out'));
+    const nestedNew = join(dir, 'link-out', 'newdir', 'new-evil.md');
+
+    const configPath = join(dir, 'config.json');
+    writeFileSync(
+      configPath,
+      `${JSON.stringify(
+        {
+          global_rules_path: 'global-rules.md',
+          repo_paths: [
+            'repos/demo-web-app',
+            'repos/bench-parser',
+            'repos/bench-docs-tool',
+          ],
+          char_limit: 100000,
+        },
+        null,
+        2,
+      )}\n`,
+    );
+    const { base } = await listenApp({ rootDir: dir, configPath, publicDir: join(ROOT, 'public') });
+
+    for (const target_path of [join(dir, 'link-out', 'victim.md'), nestedNew]) {
+      for (const action of ['preview', 'apply']) {
+        const { res, body } = await jsonFetch(base, `/api/proposals/prune%3AR-009/${action}`, {
+          method: 'POST',
+          body: JSON.stringify({ mode: 'live', target_path }),
+        });
+        assert.equal(res.status, 403, `${action} ${target_path}`);
+        assert.equal(body.error.code, 'forbidden_path');
+      }
+    }
+    assert.equal(hashFile(victim), beforeHash);
+    assert.equal(existsSync(nestedNew), false);
+  });
+
+  test('非オブジェクト JSON ボディと不正 URL エンコードは 400（500 にしない）', async () => {
+    const { base } = await listenApp({ rootDir: ROOT });
+    for (const payload of ['null', '[]', '123']) {
+      const res = await fetch(`${base}/api/proposals/prune%3AR-009/preview`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: payload,
+      });
+      assert.equal(res.status, 400, payload);
+      const body = await res.json();
+      assert.equal(body.error.code, 'bad_request');
+    }
+
+    const badProposal = await fetch(`${base}/api/proposals/%E0%A4%A/preview`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    assert.equal(badProposal.status, 400);
+    assert.equal((await badProposal.json()).error.code, 'bad_request');
+
+    const badStatic = await fetch(`${base}/%E0%A4%A`);
+    assert.ok(badStatic.status === 400 || badStatic.status === 403, `status=${badStatic.status}`);
+  });
+
   test('文字数ゲート超過は one_in_one_out なしで 400', async () => {
     const dir = tempDir();
     // promote が必ず上限超過するよう、demo-data をコピーして char_limit を現状文字数に固定する
@@ -377,6 +451,37 @@ describe('静的ファイル配信のパストラバーサル', () => {
     assert.ok(res.status === 403 || res.status === 404, `status=${res.status}`);
     const text = await res.text();
     assert.equal(text.includes('"name": "self-improve-cockpit"'), false);
+  });
+
+  test('/%2e%2e/package.json は 403 または 404', async () => {
+    const { base } = await listenApp({ rootDir: ROOT });
+    const res = await fetch(`${base}/%2e%2e/package.json`);
+    assert.ok(res.status === 403 || res.status === 404, `status=${res.status}`);
+    const text = await res.text();
+    assert.equal(text.includes('"name": "self-improve-cockpit"'), false);
+  });
+
+  test('public 配下の外部向け symlink は 403', async () => {
+    const dir = tempDir();
+    const pub = join(dir, 'public');
+    mkdirSync(pub);
+    writeFileSync(join(pub, 'index.html'), '<p>ok</p>\n');
+    const secret = join(dir, 'secret.txt');
+    writeFileSync(secret, 'top-secret\n');
+    symlinkSync(secret, join(pub, 'leak.txt'));
+    const { base } = await listenApp({
+      rootDir: ROOT,
+      publicDir: pub,
+      config: {
+        global_rules_path: join(DEMO_DATA_DIR, 'global-rules.md'),
+        repo_paths: [join(DEMO_DATA_DIR, 'repos', 'demo-web-app')],
+        char_limit: 4000,
+      },
+    });
+    const res = await fetch(`${base}/leak.txt`);
+    assert.equal(res.status, 403);
+    const text = await res.text();
+    assert.equal(text.includes('top-secret'), false);
   });
 
   test('正常な index.html は 200', async () => {

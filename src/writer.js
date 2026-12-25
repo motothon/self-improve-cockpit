@@ -36,6 +36,13 @@ export function normalizeNewlines(text) {
   return stripBom(String(text ?? '')).replace(/\r\n?/g, '\n');
 }
 
+/** 原子的書き戻しと同じ形（BOM除去・LF・末尾 LF）に揃える。空文字はそのまま。 */
+export function normalizeStoredText(text) {
+  const normalized = normalizeNewlines(text);
+  if (normalized === '' || normalized.endsWith('\n')) return normalized;
+  return `${normalized}\n`;
+}
+
 /**
  * 変更前・変更後テキストから unified diff 文字列を生成する（外部依存なし）。
  */
@@ -248,8 +255,9 @@ export function evaluateCharGate({ beforeText, afterText, charLimit = DEFAULT_CH
     typeof charLimit === 'number' && Number.isFinite(charLimit) && charLimit > 0
       ? Math.trunc(charLimit)
       : DEFAULT_CHAR_LIMIT;
-  const current_chars = countChars(beforeText ?? '');
-  const projected_chars = countChars(afterText ?? '');
+  // 実ファイル書き込みと同じ正規化後の文字数でゲートする
+  const current_chars = countChars(normalizeStoredText(beforeText ?? ''));
+  const projected_chars = countChars(normalizeStoredText(afterText ?? ''));
   return {
     current_chars,
     projected_chars,
@@ -268,23 +276,44 @@ function tryRealpath(path) {
 }
 
 /**
+ * 未作成の多段パスも含め、存在する最深の祖先を realpath し、残りセグメントを再結合する。
+ * シンボリックリンクは必ず解決後の実体パスになる。解決不能なら null。
+ */
+export function resolveSafeTarget(targetPath) {
+  if (typeof targetPath !== 'string' || targetPath.trim() === '') return null;
+  if (targetPath.includes('\0')) return null;
+
+  const resolved = resolve(targetPath);
+  const missing = [];
+  let cursor = resolved;
+  for (;;) {
+    const real = tryRealpath(cursor);
+    if (real !== null) {
+      return missing.length === 0 ? real : join(real, ...missing);
+    }
+    const parent = dirname(cursor);
+    if (parent === cursor) return null;
+    missing.unshift(basename(cursor));
+    cursor = parent;
+  }
+}
+
+/**
  * 書き込み先が許可ルート（ファイルそのもの、またはディレクトリ配下）かを判定する。
- * 存在するパスは realpath、未作成ファイルは親の realpath + basename で検証する。
+ * 判定は realpath 解決後の safeTarget のみで行い、字面パスの前方一致は使わない。
  */
 export function isAllowedWritePath(targetPath, allowedRoots = []) {
   if (typeof targetPath !== 'string' || targetPath.trim() === '') return false;
   if (targetPath.includes('\0')) return false;
 
-  const resolvedTarget = resolve(targetPath);
-  const parentReal = tryRealpath(dirname(resolvedTarget));
-  const safeTarget = parentReal
-    ? join(parentReal, basename(resolvedTarget))
-    : tryRealpath(resolvedTarget) ?? resolvedTarget;
+  const safeTarget = resolveSafeTarget(targetPath);
+  if (safeTarget === null) return false;
 
   for (const root of allowedRoots) {
     if (typeof root !== 'string' || root.trim() === '') continue;
     const resolvedRoot = resolve(root);
-    const realRoot = tryRealpath(resolvedRoot) ?? resolvedRoot;
+    const realRoot = tryRealpath(resolvedRoot);
+    if (realRoot === null) continue;
     let st = null;
     try {
       st = statSync(realRoot);
@@ -292,12 +321,11 @@ export function isAllowedWritePath(targetPath, allowedRoots = []) {
       st = null;
     }
     if (st?.isFile()) {
-      if (safeTarget === realRoot || resolvedTarget === realRoot) return true;
+      if (safeTarget === realRoot) return true;
       continue;
     }
     const prefix = realRoot.endsWith(sep) ? realRoot : realRoot + sep;
     if (safeTarget === realRoot || safeTarget.startsWith(prefix)) return true;
-    if (resolvedTarget === realRoot || resolvedTarget.startsWith(prefix)) return true;
   }
   return false;
 }
@@ -315,8 +343,7 @@ export function atomicWriteFile(targetPath, contents) {
   const dir = dirname(targetPath);
   mkdirSync(dir, { recursive: true });
   const tmp = join(dir, `.${basename(targetPath)}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`);
-  const data = normalizeNewlines(contents);
-  const payload = data.endsWith('\n') || data === '' ? data : `${data}\n`;
+  const payload = normalizeStoredText(contents);
   try {
     writeFileSync(tmp, payload, 'utf8');
     renameSync(tmp, targetPath);
@@ -525,7 +552,8 @@ export function applyChange({
     );
   }
 
-  const diff = generateUnifiedDiff(change.beforeText, finalText, {
+  const storedAfter = normalizeStoredText(finalText);
+  const diff = generateUnifiedDiff(normalizeStoredText(change.beforeText), storedAfter, {
     path: basename(target_path),
   });
 
@@ -545,9 +573,7 @@ export function applyChange({
     };
   }
 
-  assertAllowedWritePath(target_path, roots);
-  atomicWriteFile(target_path, finalText);
-
+  // 書き込み前に decision 先とイベント検証を済ませ、失敗時はファイルを触らない
   const proposal = change.proposal ?? {};
   const runsDir = resolveRunsDirForProposal(proposal, config.repo_paths);
   const decisionAction =
@@ -560,10 +586,14 @@ export function applyChange({
       ? basename(resolve(config.repo_paths[0]))
       : 'demo-web-app');
   const wave_id = `decision-${String(proposal.id ?? 'manual').replace(/[^A-Za-z0-9._-]+/g, '-')}`;
-
-  appendDecisionLog(
-    runsDir,
+  const decisionEvent = prepareEvent(
     {
+      category: 'work',
+      domain_tag: 'rules',
+      model_version: 'n/a',
+      rubric_version: 'v1.0',
+      blame: 'agent',
+      event_type: 'decision',
       project_id,
       wave_id,
       rule_id: change.rule_id ?? proposal.target_rule_id ?? 'unknown',
@@ -574,6 +604,10 @@ export function applyChange({
     },
     { now },
   );
+
+  assertAllowedWritePath(target_path, roots);
+  atomicWriteFile(target_path, storedAfter);
+  appendEvents(runsDir, [decisionEvent]);
 
   return {
     applied: true,
