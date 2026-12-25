@@ -31,6 +31,8 @@ node scripts/log-run.mjs --help # Wave JSONL 追記ラッパーのヘルプ
 
 - `src/schema.js`: 共通必須キー・列挙値・イベント検証（パーサと CLI で共有）
 - `src/parsers/`: `jsonl.js`（1 Wave＝1 JSONL）、`legacy-tsv.js`（v0 `improvement-log.tsv`）、`legacy-md.js`（v0 `benchmark.md` / `trial-eval.md`）、`workspace.js`（横断ローダ）
+- `src/scoring.js`: 3役×4軸×25点の通信簿採点（`blame` 冤罪除外つき・純粋関数）
+- `src/analytics.js`: ダッシュボード集計（素モデル比較・リフト値・横断フィルタ・候補抽出・純粋関数）
 - `src/run-log.js` / `scripts/log-run.mjs`: 1行追記ラッパー CLI
 - `demo-data/`: 公開安全なデモデータ（`demo-data/README.md` 参照）
 - `test/`: `node:test` のテスト
