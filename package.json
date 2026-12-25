@@ -1,0 +1,13 @@
+{
+  "name": "self-improve-cockpit",
+  "version": "0.1.0",
+  "description": "Agent self-improvement visualization cockpit",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test"
+  }
+}

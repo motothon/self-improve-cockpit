@@ -1,0 +1,6 @@
+date	project	lesson	tag	result	evidence	note
+2026-08-24	demo-web-app	L-101	empty-state	prevented	legacy-notes#12	空の一覧で例外が出る問題を事前に防げた
+2026-08-31	demo-web-app	L-102	i18n-encoding	誤検知	legacy-notes#15	検査が過敏で誤検知だった
+2026-09-07	demo-web-app	L-103	stale-cache	rework	legacy-notes#18	古いキャッシュを読んで手戻りが発生した
+2026-09-14	demo-web-app	L-104	doc-sync	rework	legacy-notes#20
+2026-09-21	demo-web-app	L-105	api-contract	見逃し	legacy-notes#22	応答形式の変更を見逃した
