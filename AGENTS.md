@@ -24,6 +24,7 @@ self-improve-cockpit（エージェント自己改善の可視化コックピッ
 ```bash
 npm test                      # node --test（全テスト）
 node --test test/jsonl.test.js  # 単一ファイルだけ実行
+node server.mjs               # ローカル HTTP サーバ（既定 127.0.0.1:4173）
 node scripts/log-run.mjs --help # Wave JSONL 追記ラッパーのヘルプ
 ```
 
@@ -33,6 +34,10 @@ node scripts/log-run.mjs --help # Wave JSONL 追記ラッパーのヘルプ
 - `src/parsers/`: `jsonl.js`（1 Wave＝1 JSONL）、`legacy-tsv.js`（v0 `improvement-log.tsv`）、`legacy-md.js`（v0 `benchmark.md` / `trial-eval.md`）、`workspace.js`（横断ローダ）
 - `src/scoring.js`: 3役×4軸×25点の通信簿採点（`blame` 冤罪除外つき・純粋関数）
 - `src/analytics.js`: ダッシュボード集計（素モデル比較・リフト値・横断フィルタ・候補抽出・純粋関数）
+- `src/writer.js`: unified diff・1-in 1-out 文字数ゲート・許可パス内の安全な書き戻し＋ decision ログ
+- `server.mjs`: ローカル HTTP サーバ＆ API（既定 `127.0.0.1:4173`、`PORT` で上書き可）
+- `config.json`: `global_rules_path` / `repo_paths` / `char_limit`
+- `public/`: 静的ファイル（4タブ UI は SIC-4）
 - `src/run-log.js` / `scripts/log-run.mjs`: 1行追記ラッパー CLI
 - `demo-data/`: 公開安全なデモデータ（`demo-data/README.md` 参照）
 - `test/`: `node:test` のテスト

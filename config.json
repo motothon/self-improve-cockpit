@@ -1,0 +1,9 @@
+{
+  "global_rules_path": "demo-data/global-rules.md",
+  "repo_paths": [
+    "demo-data/repos/demo-web-app",
+    "demo-data/repos/bench-parser",
+    "demo-data/repos/bench-docs-tool"
+  ],
+  "char_limit": 4000
+}
