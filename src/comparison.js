@@ -11,6 +11,26 @@ function numOrNull(value) {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
+/** 0 以上の整数のみ。省略・null・負数・小数は未計測扱い（0 埋めしない）。 */
+function nonNegIntOrNull(value) {
+  return Number.isInteger(value) && value >= 0 ? value : null;
+}
+
+/**
+ * hygiene.compaction_count ?? event.compaction_count ?? null。
+ * 有効値は 0 以上の整数のみ（不正型は未計測 null。0 埋めしない）。
+ */
+export function resolveCompactionCount(event) {
+  if (!event || typeof event !== 'object') return null;
+  const hygiene =
+    event.hygiene && typeof event.hygiene === 'object' && !Array.isArray(event.hygiene)
+      ? event.hygiene
+      : null;
+  const raw = (hygiene ? hygiene.compaction_count : undefined) ?? event.compaction_count ?? null;
+  if (raw === null) return null;
+  return nonNegIntOrNull(raw);
+}
+
 function boolOrNull(value) {
   return typeof value === 'boolean' ? value : null;
 }
@@ -160,7 +180,7 @@ function normalizeCost(raw) {
   };
 }
 
-function normalizeHygiene(raw) {
+function normalizeHygiene(raw, compactionCount = null) {
   const h = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : null;
   const unwantedFiles = h ? copyStringArray(h.unwanted_files) : null;
   const warnings = h ? copyStringArray(h.warnings) : null;
@@ -168,6 +188,7 @@ function normalizeHygiene(raw) {
   if (unwantedCount == null && unwantedFiles != null) unwantedCount = unwantedFiles.length;
   let warningCount = h ? numOrNull(h.warning_count) : null;
   if (warningCount == null && warnings != null) warningCount = warnings.length;
+  const compaction_count = nonNegIntOrNull(compactionCount);
   return {
     unwanted_files_count: unwantedCount,
     unwanted_files: unwantedFiles ?? [],
@@ -176,6 +197,8 @@ function normalizeHygiene(raw) {
     changed_lines_deleted: h ? numOrNull(h.changed_lines_deleted) : null,
     warning_count: warningCount,
     warnings: warnings ?? [],
+    compaction_count,
+    compaction_warning: compaction_count !== null && compaction_count >= 1,
   };
 }
 
@@ -202,8 +225,16 @@ function formatSigned(value, suffix = '') {
   return `${value}${suffix}`;
 }
 
-function buildSummaryPoints({ isBaseline, hasBaseline, verdict, diff, costRatios }) {
-  if (isBaseline) return ['ベースライン（素モデル）'];
+function buildSummaryPoints({ isBaseline, hasBaseline, verdict, diff, costRatios, hygiene }) {
+  if (isBaseline) {
+    const basePoints = ['ベースライン（素モデル）'];
+    if (hygiene?.compaction_count != null && hygiene.compaction_count >= 1) {
+      basePoints.push(
+        `自動コンパクション ${hygiene.compaction_count} 回（注意：指示精度低下リスク）`,
+      );
+    }
+    return basePoints;
+  }
   if (!hasBaseline) return ['ベースライン未設定のため比較不可'];
 
   const points = [];
@@ -230,6 +261,11 @@ function buildSummaryPoints({ isBaseline, hasBaseline, verdict, diff, costRatios
         : `警告 ${diff.warning_delta} 件`,
     );
   }
+  if (hygiene?.compaction_count != null && hygiene.compaction_count >= 1) {
+    points.push(
+      `自動コンパクション ${hygiene.compaction_count} 回（注意：指示精度低下リスク）`,
+    );
+  }
   if (costRatios.duration != null) points.push(`所要時間 ${costRatios.duration}x`);
   if (costRatios.tokens != null) points.push(`トークン ${costRatios.tokens}x`);
   if (costRatios.subagents != null) points.push(`サブエージェント ${costRatios.subagents}x`);
@@ -254,12 +290,14 @@ function buildDiffVsBase({ isBaseline, hasBaseline, quality, hygiene, baseQualit
       subagent_ratio: null,
       unwanted_files_delta: null,
       warning_delta: null,
+      compaction_delta: null,
       summary_points: buildSummaryPoints({
         isBaseline: false,
         hasBaseline: false,
         verdict: 'unmeasured',
         diff: {},
         costRatios: { duration: null, tokens: null, subagents: null },
+        hygiene,
       }),
     };
   }
@@ -276,6 +314,7 @@ function buildDiffVsBase({ isBaseline, hasBaseline, quality, hygiene, baseQualit
   );
   const unwanted_files_delta = delta(hygiene.unwanted_files_count, baseHygiene.unwanted_files_count);
   const warning_delta = delta(hygiene.warning_count, baseHygiene.warning_count);
+  const compaction_delta = delta(hygiene.compaction_count, baseHygiene.compaction_count);
 
   const diff = {
     pass_rate_delta,
@@ -284,6 +323,7 @@ function buildDiffVsBase({ isBaseline, hasBaseline, quality, hygiene, baseQualit
     diff_mutation_score_delta,
     unwanted_files_delta,
     warning_delta,
+    compaction_delta,
   };
 
   let verdict;
@@ -296,6 +336,7 @@ function buildDiffVsBase({ isBaseline, hasBaseline, quality, hygiene, baseQualit
       { value: diff_branch_coverage_delta, better: 'up' },
       { value: unwanted_files_delta, better: 'down' },
       { value: warning_delta, better: 'down' },
+      { value: compaction_delta, better: 'down' },
     ].filter((m) => m.value != null);
     if (comparable.length === 0) {
       verdict = 'unmeasured';
@@ -331,12 +372,14 @@ function buildDiffVsBase({ isBaseline, hasBaseline, quality, hygiene, baseQualit
     subagent_ratio: costRatios.subagents,
     unwanted_files_delta,
     warning_delta,
+    compaction_delta,
     summary_points: buildSummaryPoints({
       isBaseline,
       hasBaseline: true,
       verdict,
       diff,
       costRatios,
+      hygiene,
     }),
   };
 }
@@ -344,14 +387,16 @@ function buildDiffVsBase({ isBaseline, hasBaseline, quality, hygiene, baseQualit
 function buildConditionRow(event, baseline) {
   const quality = normalizeQuality(event.quality);
   const costCore = normalizeCost(event.cost);
-  const hygiene = normalizeHygiene(event.hygiene);
+  const hygiene = normalizeHygiene(event.hygiene, resolveCompactionCount(event));
   const treatment = normalizeTreatment(event.treatment);
 
   const hasBaseline = baseline != null;
   const isBaseline = hasBaseline && event.condition_id === baseline.condition_id;
   const baseQuality = hasBaseline ? normalizeQuality(baseline.quality) : null;
   const baseCost = hasBaseline ? normalizeCost(baseline.cost) : null;
-  const baseHygiene = hasBaseline ? normalizeHygiene(baseline.hygiene) : null;
+  const baseHygiene = hasBaseline
+    ? normalizeHygiene(baseline.hygiene, resolveCompactionCount(baseline))
+    : null;
 
   const costRatios = {
     duration: hasBaseline ? safeRatio(costCore.duration_sec, baseCost.duration_sec) : null,

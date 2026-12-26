@@ -635,6 +635,145 @@ table.data tr[data-role] {
   margin-top: 0.75rem;
 }
 
+.comparison-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 1rem;
+  align-items: flex-end;
+  margin-bottom: 1rem;
+  font-family: var(--sans);
+}
+
+.comparison-baseline-badge {
+  align-self: center;
+}
+
+.comparison-charts {
+  display: grid;
+  gap: 0.9rem;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-bottom: 1.25rem;
+}
+
+.comparison-chart-panel {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 0.75rem;
+  min-width: 0;
+}
+
+.comparison-chart-title {
+  margin: 0 0 0.45rem;
+  font-size: 0.98rem;
+  letter-spacing: -0.02em;
+}
+
+.swatch.cmp-0 {
+  background: #0b6e4f;
+}
+
+.swatch.cmp-1 {
+  background: #3a6280;
+}
+
+.swatch.cmp-2 {
+  background: #8a5a00;
+}
+
+.swatch.cmp-3 {
+  background: #6b4c7a;
+}
+
+.badge.compaction-warning {
+  max-width: 100%;
+  white-space: normal;
+  line-height: 1.35;
+}
+
+.comparison-table-wrap {
+  margin-top: 0.35rem;
+}
+
+.comparison-table th,
+.comparison-table td {
+  min-width: 11rem;
+}
+
+.comparison-table th:first-child,
+.comparison-table td:first-child,
+.comparison-table th[scope='row'] {
+  min-width: 8.5rem;
+  position: sticky;
+  left: 0;
+  background: rgba(243, 246, 248, 0.96);
+  z-index: 1;
+}
+
+.cmp-axis-cell {
+  display: grid;
+  gap: 0.4rem;
+  font-family: var(--sans);
+  font-size: 0.84rem;
+}
+
+.cmp-metric {
+  display: grid;
+  gap: 0.1rem;
+}
+
+.cmp-metric-label {
+  color: var(--muted);
+  font-size: 0.76rem;
+}
+
+.cmp-metric-value {
+  font-variant-numeric: tabular-nums;
+}
+
+.cmp-list,
+.cmp-activation-list {
+  margin: 0.15rem 0 0;
+  padding-left: 1.1rem;
+}
+
+.cmp-details {
+  font-size: 0.82rem;
+}
+
+.cmp-details summary {
+  cursor: pointer;
+  color: var(--muted);
+}
+
+.cmp-activation-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  align-items: center;
+}
+
+.cmp-activation-list li.is-unfired {
+  background: var(--warning-bg);
+  border-radius: 4px;
+  padding: 0.25rem 0.35rem;
+  list-style-position: inside;
+}
+
+.cmp-phases {
+  margin-top: 0.15rem;
+}
+
+.cmp-trust-caution {
+  margin: 0.35rem 0 0;
+  font-size: 0.8rem;
+}
+
+.badge.muted {
+  color: var(--muted);
+  background: rgba(21, 32, 43, 0.06);
+}
+
 .filter-row {
   display: flex;
   flex-wrap: wrap;
@@ -762,6 +901,12 @@ table.data tr[data-role] {
   }
   to {
     opacity: 1;
+  }
+}
+
+@media (max-width: 1100px) {
+  .comparison-charts {
+    grid-template-columns: 1fr;
   }
 }
 

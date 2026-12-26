@@ -31,10 +31,32 @@ condition_run の例:
   --event-type condition_run --condition-id exp-1-base --is-baseline true \\
     --quality '{"f2p_passed":3,"f2p_total":4,"diff_branch_coverage":72}' \\
     --cost '{"duration_sec":120,"tokens_total":45000}' --hygiene '{"unwanted_files":[]}' \\
+    --compaction-count 0 \\
     --treatment '{"activations":[{"kind":"role","name":"reviewer","count":0}]}'
+--compaction-count <整数> は hygiene.compaction_count に出力（未指定時は出力しない／0 埋めしない）
 ts を省略すると現在時刻（ISO-8601）を補完し、
 runs/YYYY-MM-DD_<project_id>_<wave_id>.jsonl へ 1 行追記します。
 終了コード: 0 成功 / 1 検証エラー・書き込み拒否 / 2 使い方の誤り`;
+
+function isPlainObject(v) {
+  return v !== null && typeof v === 'object' && !Array.isArray(v);
+}
+
+/** CLI の --compaction-count を hygiene.compaction_count へ移す（未指定時は触らない）。 */
+function nestCompactionCount(event) {
+  if (!Object.prototype.hasOwnProperty.call(event, 'compaction_count')) return event;
+  const count = event.compaction_count;
+  const next = { ...event };
+  // undefined/null だけ {} を補う。配列・プリミティブ等の不正値はそのまま残し validateHygieneAxis に拒否させる。
+  if (next.hygiene === undefined || next.hygiene === null) {
+    delete next.compaction_count;
+    next.hygiene = { compaction_count: count };
+  } else if (isPlainObject(next.hygiene)) {
+    delete next.compaction_count;
+    next.hygiene = { ...next.hygiene, compaction_count: count };
+  }
+  return next;
+}
 
 function toSnake(key) {
   return key.replace(/-/g, '_');
@@ -134,8 +156,9 @@ export function prepareEvent(raw, { now = () => new Date() } = {}) {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new RunLogError('イベントは JSON オブジェクトである必要があります');
   }
-  const event = { ...raw };
+  let event = { ...raw };
   if (event.ts === undefined || event.ts === null || event.ts === '') event.ts = now().toISOString();
+  event = nestCompactionCount(event);
   const errors = [];
   for (const key of ['project_id', 'wave_id']) {
     if (event[key] === undefined || event[key] === null || event[key] === '') {

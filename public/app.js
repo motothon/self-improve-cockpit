@@ -26,6 +26,38 @@ import {
   shortWarningFile,
   updateAllProjects,
 } from './view-helpers.js';
+import {
+  UNMEASURED_LABEL,
+  COMPARISON_CHART_PADDING,
+  baselineBadgeText,
+  baselineRatioLabelPosition,
+  formatCompactionCount,
+  formatCountOrUnmeasured,
+  needsCompactionWarning,
+  formatDuration,
+  formatPassedTotal,
+  formatPercentOrUnmeasured,
+  formatRatioOrUnmeasured,
+  formatTokens,
+  historyAxisLabel,
+  independentVerificationLabel,
+  layoutGroupedBars,
+  linearTickValues,
+  maxCharsForGroupWidth,
+  needsPassRateTrustCaution,
+  percentTickValues,
+  truncateAxisLabel,
+  trustLabelText,
+  trustTone,
+  legendSwatchStyle,
+  unmeasuredBarMarker,
+  unmeasuredMarkLine,
+  verdictLabel,
+  verdictTone,
+  yAxisTitlePosition,
+  yMaxForValues,
+  yMaxPercent,
+} from './comparison-helpers.js';
 
 const state = {
   mode: 'demo',
@@ -37,6 +69,7 @@ const state = {
   selectedProposalId: null,
   selectedRole: 'implementer',
   selectedWaveIndex: null,
+  selectedBenchmarkId: null,
   inventoryFilter: 'all',
   preview: null,
   previewError: null,
@@ -69,9 +102,22 @@ const els = {
     field: document.getElementById('panel-field'),
     roles: document.getElementById('panel-roles'),
     history: document.getElementById('panel-history'),
+    comparison: document.getElementById('panel-comparison'),
     inventory: document.getElementById('panel-inventory'),
   },
 };
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+function svgEl(tag, attrs = {}) {
+  const node = document.createElementNS(SVG_NS, tag);
+  for (const [key, value] of Object.entries(attrs)) {
+    if (value == null || value === false) continue;
+    if (key === 'textContent') node.textContent = String(value);
+    else node.setAttribute(key, String(value));
+  }
+  return node;
+}
 
 function text(value) {
   return document.createTextNode(value == null ? '' : String(value));
@@ -232,6 +278,7 @@ function renderAll() {
   renderField(els.panels.field, data);
   renderRoles(els.panels.roles, data);
   renderHistory(els.panels.history, data);
+  renderComparison(els.panels.comparison, data);
   renderInventory(els.panels.inventory, data);
 }
 
@@ -897,71 +944,133 @@ function renderHistory(root, data) {
 
 function renderChart(series) {
   const width = 640;
-  const height = 220;
-  const padding = 28;
+  const height = 260;
+  const padding = 44;
   const work = seriesToSvgCoords(series, 'work_pass_rate', { width, height, padding });
   const hidden = seriesToSvgCoords(series, 'hidden_pass_rate', { width, height, padding });
   const base = seriesToSvgCoords(series, 'base_pass_rate', { width, height, padding });
   const markers = modelUpdateMarkerXs(series, { width, padding });
 
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
-  svg.setAttribute('class', 'chart-svg');
-  svg.setAttribute('role', 'img');
-  svg.setAttribute('aria-label', '合格率推移グラフ');
+  const svg = svgEl('svg', {
+    viewBox: `0 0 ${width} ${height}`,
+    class: 'chart-svg',
+    role: 'img',
+    'aria-label': '合格率推移グラフ',
+  });
 
-  // axes
-  const axis = document.createElementNS('http://www.w3.org/2000/svg', 'line');
-  axis.setAttribute('x1', String(padding));
-  axis.setAttribute('y1', String(height - padding));
-  axis.setAttribute('x2', String(width - padding));
-  axis.setAttribute('y2', String(height - padding));
-  axis.setAttribute('stroke', 'rgba(21,32,43,0.35)');
-  svg.appendChild(axis);
+  const axisX = svgEl('line', {
+    x1: String(padding),
+    y1: String(height - padding),
+    x2: String(width - padding),
+    y2: String(height - padding),
+    stroke: 'rgba(21,32,43,0.35)',
+  });
+  svg.appendChild(axisX);
+  const axisY = svgEl('line', {
+    x1: String(padding),
+    y1: String(padding),
+    x2: String(padding),
+    y2: String(height - padding),
+    stroke: 'rgba(21,32,43,0.35)',
+  });
+  svg.appendChild(axisY);
+
+  for (const tick of percentTickValues()) {
+    const y = padding + (height - padding * 2) * (1 - tick / 100);
+    svg.appendChild(
+      svgEl('line', {
+        x1: String(padding),
+        x2: String(width - padding),
+        y1: String(y),
+        y2: String(y),
+        stroke: 'rgba(21,32,43,0.08)',
+      }),
+    );
+    const tickLabel = svgEl('text', {
+      x: String(padding - 6),
+      y: String(y + 3),
+      'text-anchor': 'end',
+      fill: '#4a5a67',
+      'font-size': '10',
+      textContent: `${tick}%`,
+    });
+    svg.appendChild(tickLabel);
+  }
+
+  const yAxisLabel = svgEl('text', {
+    x: String(14),
+    y: String(height / 2),
+    fill: '#4a5a67',
+    'font-size': '11',
+    'text-anchor': 'middle',
+    transform: `rotate(-90 14 ${height / 2})`,
+    textContent: '合格率 (%)',
+  });
+  svg.appendChild(yAxisLabel);
 
   for (const m of markers) {
-    const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
-    line.setAttribute('x1', String(m.x));
-    line.setAttribute('x2', String(m.x));
-    line.setAttribute('y1', String(padding));
-    line.setAttribute('y2', String(height - padding));
-    line.setAttribute('stroke', 'rgba(138,90,0,0.7)');
-    line.setAttribute('stroke-dasharray', '4 3');
-    svg.appendChild(line);
-    const label = document.createElementNS('http://www.w3.org/2000/svg', 'text');
-    label.setAttribute('x', String(m.x + 4));
-    label.setAttribute('y', String(padding + 10));
-    label.setAttribute('fill', '#8a5a00');
-    label.setAttribute('font-size', '10');
-    label.textContent = series[m.index]?.model_version ?? 'update';
-    svg.appendChild(label);
+    svg.appendChild(
+      svgEl('line', {
+        x1: String(m.x),
+        x2: String(m.x),
+        y1: String(padding),
+        y2: String(height - padding),
+        stroke: 'rgba(138,90,0,0.7)',
+        'stroke-dasharray': '4 3',
+      }),
+    );
+    svg.appendChild(
+      svgEl('text', {
+        x: String(m.x + 4),
+        y: String(padding + 10),
+        fill: '#8a5a00',
+        'font-size': '10',
+        textContent: series[m.index]?.model_version ?? 'update',
+      }),
+    );
   }
 
   function addPolyline(points, color) {
     if (!points) return;
-    const poly = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
-    poly.setAttribute('fill', 'none');
-    poly.setAttribute('stroke', color);
-    poly.setAttribute('stroke-width', '2');
-    poly.setAttribute('points', points);
-    svg.appendChild(poly);
+    svg.appendChild(
+      svgEl('polyline', {
+        fill: 'none',
+        stroke: color,
+        'stroke-width': '2',
+        points,
+      }),
+    );
   }
   addPolyline(work.points, '#0b6e4f');
   addPolyline(hidden.points, '#3a6280');
   addPolyline(base.points, '#8a5a00');
 
   for (const c of work.coords) {
-    const circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
-    circle.setAttribute('cx', String(c.x));
-    circle.setAttribute('cy', String(c.y));
-    circle.setAttribute('r', '4');
-    circle.setAttribute('fill', '#0b6e4f');
-    circle.setAttribute('class', 'point');
+    const circle = svgEl('circle', {
+      cx: String(c.x),
+      cy: String(c.y),
+      r: '4',
+      fill: '#0b6e4f',
+      class: 'point',
+    });
     circle.addEventListener('click', () => {
       state.selectedWaveIndex = c.index;
       renderAll();
     });
     svg.appendChild(circle);
+    const xLabel = historyAxisLabel(series[c.index]);
+    if (xLabel) {
+      svg.appendChild(
+        svgEl('text', {
+          x: String(c.x),
+          y: String(height - padding + 14),
+          'text-anchor': 'middle',
+          fill: '#4a5a67',
+          'font-size': '9',
+          textContent: xLabel,
+        }),
+      );
+    }
   }
 
   const wrap = h('div', { className: 'chart-wrap' }, [
@@ -1061,6 +1170,645 @@ function renderBenchmarks(benchmarks) {
   }
   table.appendChild(tbody);
   section.appendChild(h('div', { className: 'table-wrap' }, [table]));
+  return section;
+}
+
+/* ---------- Tab: 条件比較 ---------- */
+
+const CMP_SERIES_COLORS = ['#0b6e4f', '#3a6280', '#8a5a00', '#6b4c7a'];
+
+function resolveComparisonGroup(groups) {
+  const list = Array.isArray(groups) ? groups : [];
+  if (list.length === 0) return null;
+  const preferred = state.selectedBenchmarkId;
+  const found = list.find((g) => g?.benchmark_id === preferred);
+  return found ?? list[0];
+}
+
+function renderComparison(root, data) {
+  clear(root);
+  const comparison = data.condition_comparison ?? {};
+  const groups = Array.isArray(comparison.groups) ? comparison.groups : [];
+
+  root.appendChild(
+    h('section', { className: 'section' }, [
+      h('h2', { className: 'section-title', textContent: '条件比較' }),
+      h('p', {
+        className: 'section-note',
+        textContent:
+          '同一題材の複数条件を 5 軸で横並び比較します。未計測は 0 埋めせず「未計測」と表示します。',
+      }),
+    ]),
+  );
+
+  if (groups.length === 0) {
+    root.appendChild(
+      h('p', {
+        className: 'empty',
+        textContent:
+          '条件比較データがありません。scripts/log-run.mjs で event_type=condition_run を追記すると、ここに表示されます。',
+      }),
+    );
+    return;
+  }
+
+  const group = resolveComparisonGroup(groups);
+  state.selectedBenchmarkId = group?.benchmark_id ?? null;
+
+  const toolbar = h('div', { className: 'comparison-toolbar' });
+  if (groups.length > 1) {
+    const select = h('select', {
+      id: 'benchmark-select',
+      'aria-label': 'ベンチマーク',
+    });
+    for (const g of groups) {
+      const id = g?.benchmark_id ?? '';
+      select.appendChild(
+        h('option', {
+          value: id,
+          textContent: id,
+          selected: id === state.selectedBenchmarkId,
+        }),
+      );
+    }
+    select.addEventListener('change', () => {
+      state.selectedBenchmarkId = select.value || null;
+      renderAll();
+    });
+    toolbar.appendChild(
+      h('label', { className: 'control' }, [
+        h('span', { className: 'control-label', textContent: 'ベンチマーク' }),
+        select,
+      ]),
+    );
+  } else {
+    toolbar.appendChild(
+      h('div', { className: 'muted', textContent: `ベンチマーク: ${group.benchmark_id ?? ''}` }),
+    );
+  }
+  toolbar.appendChild(
+    h('span', {
+      className: 'badge comparison-baseline-badge',
+      textContent: `ベースライン: ${baselineBadgeText(group.baseline_condition_id)}`,
+    }),
+  );
+  root.appendChild(toolbar);
+
+  const conditions = Array.isArray(group.conditions) ? group.conditions : [];
+  if (conditions.length === 0) {
+    root.appendChild(
+      h('p', {
+        className: 'empty',
+        textContent:
+          'このベンチマークに条件がありません。scripts/log-run.mjs で condition_run を追記してください。',
+      }),
+    );
+    return;
+  }
+
+  root.appendChild(renderComparisonCharts(conditions));
+  root.appendChild(renderComparisonTable(conditions));
+}
+
+function renderComparisonCharts(conditions) {
+  const section = h('section', { className: 'section' }, [
+    h('h3', { className: 'section-title', textContent: '定量比較グラフ' }),
+  ]);
+  const grid = h('div', { className: 'comparison-charts' });
+
+  grid.appendChild(
+    renderGroupedBarPanel({
+      title: '品質＆テスト信頼度',
+      yAxisLabel: '%',
+      tickFormatter: (v) => `${Math.round(v)}%`,
+      ticks: percentTickValues(),
+      yMax: yMaxPercent(),
+      series: [
+        { key: 'pass_rate', label: '合格率', color: CMP_SERIES_COLORS[0] },
+        { key: 'diff_branch_coverage', label: '変更差分分岐カバレッジ', color: CMP_SERIES_COLORS[1] },
+        { key: 'diff_mutation_score', label: '変更差分変異スコア', color: CMP_SERIES_COLORS[2] },
+      ],
+      groups: conditions.map((c) => ({
+        id: c.condition_id ?? '',
+        values: [
+          c.quality?.pass_rate,
+          c.quality?.diff_branch_coverage,
+          c.quality?.diff_mutation_score,
+        ],
+      })),
+      showBaseline: false,
+    }),
+  );
+
+  const durationRatios = conditions.map((c) => c.cost?.ratio_vs_base?.duration);
+  const tokenRatios = conditions.map((c) => c.cost?.ratio_vs_base?.tokens);
+  const costYMax = yMaxForValues([...durationRatios, ...tokenRatios, 1], { fallback: 1 });
+  grid.appendChild(
+    renderGroupedBarPanel({
+      title: 'コスト倍率（素モデル比）',
+      yAxisLabel: '素モデル比 (x)',
+      tickFormatter: (v) => `${Math.round(v * 100) / 100}x`,
+      ticks: linearTickValues(costYMax),
+      yMax: costYMax,
+      series: [
+        { key: 'duration', label: '所要時間倍率', color: CMP_SERIES_COLORS[0] },
+        { key: 'tokens', label: 'トークン倍率', color: CMP_SERIES_COLORS[1] },
+      ],
+      groups: conditions.map((c) => ({
+        id: c.condition_id ?? '',
+        values: [c.cost?.ratio_vs_base?.duration, c.cost?.ratio_vs_base?.tokens],
+      })),
+      showBaseline: true,
+    }),
+  );
+
+  const hygieneValues = conditions.flatMap((c) => [
+    c.hygiene?.unwanted_files_count,
+    c.hygiene?.warning_count,
+    c.hygiene?.compaction_count,
+    c.treatment?.unfired_count,
+  ]);
+  const hygieneYMax = yMaxForValues(hygieneValues, { fallback: 1 });
+  grid.appendChild(
+    renderGroupedBarPanel({
+      title: '衛生＆処置',
+      yAxisLabel: '件数',
+      tickFormatter: (v) => String(Math.round(v * 10) / 10),
+      ticks: linearTickValues(hygieneYMax),
+      yMax: hygieneYMax,
+      series: [
+        { key: 'unwanted', label: '不要ファイル混入数', color: CMP_SERIES_COLORS[0] },
+        { key: 'warnings', label: '警告数', color: CMP_SERIES_COLORS[1] },
+        { key: 'compaction', label: '自動コンパクション', color: CMP_SERIES_COLORS[2] },
+        { key: 'unfired', label: '未発火スキル/役数', color: CMP_SERIES_COLORS[3] },
+      ],
+      groups: conditions.map((c) => ({
+        id: c.condition_id ?? '',
+        values: [
+          c.hygiene?.unwanted_files_count,
+          c.hygiene?.warning_count,
+          c.hygiene?.compaction_count,
+          c.treatment?.unfired_count,
+        ],
+      })),
+      showBaseline: false,
+    }),
+  );
+
+  section.appendChild(grid);
+  return section;
+}
+
+function renderGroupedBarPanel({
+  title,
+  yAxisLabel,
+  tickFormatter,
+  ticks,
+  yMax,
+  series,
+  groups,
+  showBaseline,
+}) {
+  const width = 360;
+  const height = 265;
+  const layout = layoutGroupedBars(groups, {
+    width,
+    height,
+    yMax,
+    seriesCount: series.length,
+    padding: { ...COMPARISON_CHART_PADDING },
+  });
+  const hasUnmeasured = layout.bars.some((b) => !b.measured);
+  const marker = unmeasuredBarMarker();
+  const maxChars = maxCharsForGroupWidth(layout.groupWidth, { fontSize: 8 });
+
+  const legendChildren = series.map((s) =>
+    h('span', {}, [
+      h('i', { className: 'swatch', style: legendSwatchStyle(s.color) }),
+      text(s.label),
+    ]),
+  );
+  if (hasUnmeasured) {
+    legendChildren.push(
+      h('span', { className: 'muted' }, [text(`破線枠（${marker.mark}）＝${UNMEASURED_LABEL}`)]),
+    );
+  }
+
+  const panel = h('div', { className: 'comparison-chart-panel' }, [
+    h('h4', { className: 'comparison-chart-title', textContent: title }),
+    h('div', { className: 'chart-legend' }, legendChildren),
+  ]);
+
+  const svg = svgEl('svg', {
+    viewBox: `0 0 ${layout.width} ${layout.height}`,
+    class: 'chart-svg comparison-bar-svg',
+    role: 'img',
+    'aria-label': title,
+  });
+
+  function labeledGroup(titleText, ...children) {
+    const g = svgEl('g');
+    if (titleText) g.appendChild(svgEl('title', { textContent: String(titleText) }));
+    for (const child of children) {
+      if (child) g.appendChild(child);
+    }
+    return g;
+  }
+
+  svg.appendChild(
+    svgEl('line', {
+      x1: String(layout.plot.x),
+      y1: String(layout.plot.y + layout.plot.height),
+      x2: String(layout.plot.x + layout.plot.width),
+      y2: String(layout.plot.y + layout.plot.height),
+      stroke: 'rgba(21,32,43,0.35)',
+    }),
+  );
+  svg.appendChild(
+    svgEl('line', {
+      x1: String(layout.plot.x),
+      y1: String(layout.plot.y),
+      x2: String(layout.plot.x),
+      y2: String(layout.plot.y + layout.plot.height),
+      stroke: 'rgba(21,32,43,0.35)',
+    }),
+  );
+
+  for (const tick of ticks) {
+    const y =
+      layout.plot.y + layout.plot.height - (layout.yMax > 0 ? (tick / layout.yMax) * layout.plot.height : 0);
+    svg.appendChild(
+      svgEl('line', {
+        x1: String(layout.plot.x),
+        x2: String(layout.plot.x + layout.plot.width),
+        y1: String(y),
+        y2: String(y),
+        stroke: 'rgba(21,32,43,0.08)',
+      }),
+    );
+    svg.appendChild(
+      svgEl('text', {
+        x: String(layout.plot.x - 6),
+        y: String(y + 3),
+        'text-anchor': 'end',
+        fill: '#4a5a67',
+        'font-size': '10',
+        textContent: tickFormatter(tick),
+      }),
+    );
+  }
+
+  const yTitle = yAxisTitlePosition(layout);
+  svg.appendChild(
+    svgEl('text', {
+      x: String(yTitle.x),
+      y: String(yTitle.y),
+      fill: '#4a5a67',
+      'font-size': '11',
+      'text-anchor': yTitle.textAnchor,
+      textContent: yAxisLabel,
+    }),
+  );
+
+  if (showBaseline && layout.baselineY != null) {
+    svg.appendChild(
+      svgEl('line', {
+        x1: String(layout.plot.x),
+        x2: String(layout.plot.x + layout.plot.width),
+        y1: String(layout.baselineY),
+        y2: String(layout.baselineY),
+        stroke: 'rgba(155,29,46,0.75)',
+        'stroke-dasharray': '5 4',
+        'stroke-width': '1.5',
+      }),
+    );
+    const baseLabel = baselineRatioLabelPosition(layout);
+    if (baseLabel) {
+      svg.appendChild(
+        svgEl('text', {
+          x: String(baseLabel.x),
+          y: String(baseLabel.y),
+          'text-anchor': baseLabel.textAnchor,
+          fill: '#9b1d2e',
+          'font-size': '10',
+          textContent: '1.0x',
+        }),
+      );
+    }
+  }
+
+  for (const bar of layout.bars) {
+    const color = series[bar.seriesIndex]?.color ?? CMP_SERIES_COLORS[0];
+    if (!bar.measured) {
+      const rect = svgEl('rect', {
+        x: String(bar.x),
+        y: String(bar.y),
+        width: String(bar.width),
+        height: String(bar.height),
+        fill: 'none',
+        stroke: color,
+        'stroke-dasharray': '3 2',
+        'stroke-width': '1.25',
+        opacity: '0.85',
+      });
+      // フォント幅に依存しない短線。破線枠の左右内側に必ず収める。
+      const geom = unmeasuredMarkLine(bar);
+      const mark = svgEl('line', {
+        x1: String(geom.x1),
+        x2: String(geom.x2),
+        y1: String(geom.y),
+        y2: String(geom.y),
+        stroke: '#4a5a67',
+        'stroke-width': '1.5',
+      });
+      svg.appendChild(labeledGroup(marker.title, rect, mark));
+      continue;
+    }
+    svg.appendChild(
+      svgEl('rect', {
+        x: String(bar.x),
+        y: String(bar.y),
+        width: String(bar.width),
+        height: String(Math.max(bar.height, 0)),
+        fill: color,
+      }),
+    );
+  }
+
+  for (const center of layout.groupCenters) {
+    const truncated = truncateAxisLabel(center.groupId, maxChars);
+    const labelY = layout.height - 18;
+    const label = svgEl('text', {
+      x: String(center.x),
+      y: String(labelY),
+      'text-anchor': 'middle',
+      fill: '#15202b',
+      'font-size': '8',
+      transform: `rotate(-32 ${center.x} ${labelY})`,
+      textContent: truncated.display,
+    });
+    svg.appendChild(labeledGroup(truncated.full, label));
+  }
+
+  panel.appendChild(svg);
+  return panel;
+}
+
+function metricLine(label, valueNode) {
+  return h('div', { className: 'cmp-metric' }, [
+    h('span', { className: 'cmp-metric-label', textContent: label }),
+    typeof valueNode === 'string' || typeof valueNode === 'number'
+      ? h('span', { className: 'cmp-metric-value', textContent: String(valueNode) })
+      : valueNode,
+  ]);
+}
+
+function stringList(items, emptyText = '（なし）') {
+  const list = Array.isArray(items) ? items : [];
+  if (list.length === 0) return h('span', { className: 'muted', textContent: emptyText });
+  const ul = h('ul', { className: 'cmp-list' });
+  for (const item of list) {
+    ul.appendChild(h('li', { textContent: String(item ?? '') }));
+  }
+  return ul;
+}
+
+function renderQualityCell(condition) {
+  const q = condition.quality ?? {};
+  const wrap = h('div', { className: 'cmp-axis-cell' });
+  wrap.appendChild(metricLine('F2P', formatPassedTotal(q.f2p_passed, q.f2p_total)));
+  wrap.appendChild(metricLine('P2P', formatPassedTotal(q.p2p_passed, q.p2p_total)));
+  wrap.appendChild(metricLine('合格率', formatPercentOrUnmeasured(q.pass_rate)));
+
+  const failures = Array.isArray(q.failure_details) ? q.failure_details : [];
+  if (failures.length > 0) {
+    const details = h('details', { className: 'cmp-details' }, [
+      h('summary', { textContent: `失敗詳細（${failures.length}）` }),
+    ]);
+    details.appendChild(stringList(failures));
+    wrap.appendChild(details);
+  }
+
+  wrap.appendChild(
+    metricLine('変更差分分岐カバレッジ', formatPercentOrUnmeasured(q.diff_branch_coverage)),
+  );
+  wrap.appendChild(
+    metricLine('変更差分変異スコア', formatPercentOrUnmeasured(q.diff_mutation_score)),
+  );
+
+  const ivLabel = independentVerificationLabel(q.independent_verification);
+  const ivNote =
+    typeof q.independent_verification_note === 'string' && q.independent_verification_note
+      ? `（${q.independent_verification_note}）`
+      : '';
+  wrap.appendChild(
+    metricLine(
+      '独立検証',
+      h('span', { className: 'cmp-metric-value' }, [
+        text(ivLabel),
+        ivNote ? h('span', { className: 'muted', textContent: ivNote }) : null,
+      ]),
+    ),
+  );
+
+  wrap.appendChild(
+    h('div', { className: 'cmp-metric' }, [
+      h('span', { className: 'cmp-metric-label', textContent: 'テスト信頼度' }),
+      h('span', {
+        className: `badge ${trustTone(q.trust_level)}`,
+        textContent: trustLabelText(q.trust_level, q.trust_label),
+      }),
+    ]),
+  );
+
+  if (needsPassRateTrustCaution(q.pass_rate, q.trust_level)) {
+    wrap.appendChild(
+      h('p', {
+        className: 'alert-block cmp-trust-caution',
+        textContent:
+          '合格率は 100% ですがテスト信頼度が「要確認」です。緑テストでも保証不足の可能性があります。',
+      }),
+    );
+  }
+  return wrap;
+}
+
+function renderCostCell(condition) {
+  const cost = condition.cost ?? {};
+  const ratios = cost.ratio_vs_base ?? {};
+  const wrap = h('div', { className: 'cmp-axis-cell' });
+  wrap.appendChild(metricLine('所要時間', formatDuration(cost.duration_sec)));
+  wrap.appendChild(metricLine('所要時間倍率', formatRatioOrUnmeasured(ratios.duration)));
+  wrap.appendChild(metricLine('トークン数', formatTokens(cost.tokens_total)));
+  wrap.appendChild(metricLine('トークン倍率', formatRatioOrUnmeasured(ratios.tokens)));
+  wrap.appendChild(
+    metricLine('サブエージェント起動数', formatCountOrUnmeasured(cost.subagent_count)),
+  );
+  wrap.appendChild(
+    metricLine('サブエージェント倍率', formatRatioOrUnmeasured(ratios.subagents)),
+  );
+  return wrap;
+}
+
+function renderHygieneCell(condition) {
+  const hy = condition.hygiene ?? {};
+  const wrap = h('div', { className: 'cmp-axis-cell' });
+  const unwantedCount = hy.unwanted_files_count;
+  const unwantedTone =
+    typeof unwantedCount === 'number' && unwantedCount > 0
+      ? unwantedCount >= 2
+        ? 'danger'
+        : 'warning'
+      : '';
+  wrap.appendChild(
+    h('div', { className: 'cmp-metric' }, [
+      h('span', { className: 'cmp-metric-label', textContent: '不要ファイル混入数' }),
+      h('span', {
+        className: unwantedTone ? `badge ${unwantedTone}` : 'cmp-metric-value',
+        textContent: formatCountOrUnmeasured(unwantedCount),
+      }),
+    ]),
+  );
+  if (Array.isArray(hy.unwanted_files) && hy.unwanted_files.length > 0) {
+    wrap.appendChild(stringList(hy.unwanted_files));
+  }
+
+  const added = formatCountOrUnmeasured(hy.changed_lines_added);
+  const deleted = formatCountOrUnmeasured(hy.changed_lines_deleted);
+  wrap.appendChild(
+    metricLine('変更ファイル数', formatCountOrUnmeasured(hy.changed_files_count)),
+  );
+  wrap.appendChild(
+    metricLine(
+      '変更行',
+      added === UNMEASURED_LABEL && deleted === UNMEASURED_LABEL
+        ? UNMEASURED_LABEL
+        : `+${added === UNMEASURED_LABEL ? UNMEASURED_LABEL : added}/-${deleted === UNMEASURED_LABEL ? UNMEASURED_LABEL : deleted}`,
+    ),
+  );
+
+  const warningCount = hy.warning_count;
+  wrap.appendChild(
+    h('div', { className: 'cmp-metric' }, [
+      h('span', { className: 'cmp-metric-label', textContent: '警告件数' }),
+      h('span', {
+        className:
+          typeof warningCount === 'number' && warningCount > 0 ? 'badge warning' : 'cmp-metric-value',
+        textContent: formatCountOrUnmeasured(warningCount),
+      }),
+    ]),
+  );
+  if (Array.isArray(hy.warnings) && hy.warnings.length > 0) {
+    const details = h('details', { className: 'cmp-details' }, [
+      h('summary', { textContent: `警告詳細（${hy.warnings.length}）` }),
+    ]);
+    details.appendChild(stringList(hy.warnings));
+    wrap.appendChild(details);
+  }
+
+  const compactionCount = hy.compaction_count;
+  const compactionWarn =
+    hy.compaction_warning === true || needsCompactionWarning(compactionCount);
+  wrap.appendChild(
+    h('div', { className: 'cmp-metric' }, [
+      h('span', { className: 'cmp-metric-label', textContent: '自動コンパクション回数' }),
+      h('span', {
+        className: compactionWarn ? 'badge warning compaction-warning' : 'cmp-metric-value',
+        textContent: formatCompactionCount(compactionCount),
+      }),
+    ]),
+  );
+  return wrap;
+}
+
+function renderTreatmentCell(condition) {
+  const treatment = condition.treatment ?? {};
+  const activations = Array.isArray(treatment.activations) ? treatment.activations : [];
+  const wrap = h('div', { className: 'cmp-axis-cell' });
+  if (activations.length === 0) {
+    wrap.appendChild(h('p', { className: 'muted', textContent: '発火記録なし' }));
+    return wrap;
+  }
+  const list = h('ul', { className: 'cmp-activation-list' });
+  for (const act of activations) {
+    const count = typeof act.count === 'number' ? act.count : 0;
+    const li = h('li', { className: count === 0 ? 'is-unfired' : '' });
+    const head = h('div', { className: 'cmp-activation-head' }, [
+      h('span', {
+        className: 'badge muted',
+        textContent: act.kind === 'skill' ? 'skill' : act.kind === 'role' ? 'role' : String(act.kind ?? ''),
+      }),
+      h('strong', { textContent: String(act.name ?? '') }),
+      h('span', { className: 'muted', textContent: `×${count}` }),
+    ]);
+    if (count === 0) {
+      head.appendChild(h('span', { className: 'badge warning', textContent: '未発火' }));
+    }
+    li.appendChild(head);
+    const phases = Array.isArray(act.phases) ? act.phases : [];
+    if (phases.length > 0) {
+      li.appendChild(
+        h('div', { className: 'muted cmp-phases', textContent: `phases: ${phases.join(', ')}` }),
+      );
+    }
+    list.appendChild(li);
+  }
+  wrap.appendChild(list);
+  return wrap;
+}
+
+function renderDiffCell(condition) {
+  const diff = condition.diff_vs_base ?? {};
+  const wrap = h('div', { className: 'cmp-axis-cell' });
+  wrap.appendChild(
+    h('div', { className: 'cmp-metric' }, [
+      h('span', { className: 'cmp-metric-label', textContent: '判定' }),
+      h('span', {
+        className: `badge ${verdictTone(diff.verdict)}`,
+        textContent: verdictLabel(diff.verdict),
+      }),
+    ]),
+  );
+  wrap.appendChild(h('div', { className: 'cmp-metric-label', textContent: '要約' }));
+  wrap.appendChild(stringList(diff.summary_points, '（要約なし）'));
+  return wrap;
+}
+
+function renderComparisonTable(conditions) {
+  const section = h('section', { className: 'section' }, [
+    h('h3', { className: 'section-title', textContent: '5軸横並び比較' }),
+  ]);
+  const table = h('table', { className: 'data comparison-table' });
+  const headRow = h('tr', {}, [h('th', { textContent: '軸' })]);
+  for (const c of conditions) {
+    const th = h('th', {});
+    th.appendChild(h('div', { textContent: String(c.condition_id ?? '') }));
+    if (c.is_baseline) {
+      th.appendChild(h('span', { className: 'badge muted', textContent: 'ベースライン' }));
+    }
+    headRow.appendChild(th);
+  }
+  table.appendChild(h('thead', {}, [headRow]));
+
+  const axes = [
+    { key: 'quality', label: '①品質（合否＋テスト信頼度）', render: renderQualityCell },
+    { key: 'cost', label: '②コスト', render: renderCostCell },
+    { key: 'hygiene', label: '③成果物の衛生・事故', render: renderHygieneCell },
+    { key: 'treatment', label: '④仕組みの実稼働（処置確認）', render: renderTreatmentCell },
+    { key: 'diff', label: '⑤素モデルとの差分', render: renderDiffCell },
+  ];
+
+  const tbody = h('tbody');
+  for (const axis of axes) {
+    const tr = h('tr', { className: `cmp-row cmp-row-${axis.key}` });
+    tr.appendChild(h('th', { scope: 'row', textContent: axis.label }));
+    for (const c of conditions) {
+      tr.appendChild(h('td', {}, [axis.render(c)]));
+    }
+    tbody.appendChild(tr);
+  }
+  table.appendChild(tbody);
+  section.appendChild(h('div', { className: 'table-wrap comparison-table-wrap' }, [table]));
   return section;
 }
 
@@ -1289,6 +2037,7 @@ function wire() {
     els.scopeSelect.value = reset.scopeUi;
     state.scope = reset.scopeUi;
     state.selectedWaveIndex = null;
+    state.selectedBenchmarkId = null;
     syncProjectControl();
     fillProjectOptions([], null);
     reloadDashboard();

@@ -38,7 +38,7 @@ node scripts/log-run.mjs --help # Wave JSONL 追記ラッパーのヘルプ
 - `src/writer.js`: unified diff・1-in 1-out 文字数ゲート・許可パス内の安全な書き戻し＋ decision ログ
 - `server.mjs`: ローカル HTTP サーバ＆ API（既定 `127.0.0.1:4173`、`PORT` で上書き可）
 - `config.json`: `global_rules_path` / `repo_paths` / `char_limit`
-- `public/`: 静的ファイル（4タブ UI は SIC-4）
+- `public/`: 静的ファイル（5タブ UI。条件比較は `comparison-helpers.js`）
 - `src/run-log.js` / `scripts/log-run.mjs`: 1行追記ラッパー CLI
 - `demo-data/`: 公開安全なデモデータ（`demo-data/README.md` 参照）
 - `test/`: `node:test` のテスト
@@ -49,6 +49,7 @@ node scripts/log-run.mjs --help # Wave JSONL 追記ラッパーのヘルプ
 - 共通必須キー: `ts`（ISO-8601）, `project_id`, `wave_id`, `category`（`work` | `bench`）, `domain_tag`, `model_version`, `rubric_version`, `blame`（`agent` | `pl_brief` | `env`）, `event_type`。
 - `event_type` は `outcome` / `role_metrics` / `ablation` / `mini_bench` / `decision` / `verification` / `condition_run` の7種。種別ごとの必須キーは `src/schema.js` の `validateEvent` が正本。
 - `condition_run` は同一題材の条件比較用。必須は共通キー＋`condition_id`。`quality` / `cost` / `hygiene` / `treatment` は省略・`null` 可（未計測は 0 埋めしない）。
+- `hygiene.compaction_count`（およびトップレベル `compaction_count`）は任意。省略/`null`＝未計測、値がある場合は 0 以上の整数のみ。`>= 1` は自動コンパクション警告対象。
 - `role_metrics` の採点入力フィールド名:
   - `implementer`: `regression_count`, `extra_rounds`, `out_of_scope_edits`, `leftover_artifacts`, `timebox_overruns`, `excess_exploration`, `missing_handoff_steps`
   - `reviewer`: `total_findings`, `accepted_findings`, `missed_must`, `missed_should`, `downgraded_must`, `ungrounded_claims`, `verbose_outputs`, `duplicate_findings`

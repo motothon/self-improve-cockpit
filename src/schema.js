@@ -260,6 +260,7 @@ function validateHygieneAxis(errors, hygiene) {
     'changed_lines_added',
     'changed_lines_deleted',
     'warning_count',
+    'compaction_count',
   ]) {
     checkOptionalNonNegInt(errors, hygiene, key, 'hygiene');
   }
@@ -321,6 +322,14 @@ function validateConditionRun(errors, event) {
   validateCostAxis(errors, event.cost);
   validateHygieneAxis(errors, event.hygiene);
   validateTreatmentAxis(errors, event.treatment);
+  // トップレベル compaction_count も任意（hygiene.compaction_count の省略形）。未計測は null/省略のまま。
+  if (event.compaction_count !== undefined && event.compaction_count !== null) {
+    if (!Number.isInteger(event.compaction_count) || event.compaction_count < 0) {
+      errors.push(
+        `compaction_count は 0 以上の整数である必要があります（実際: ${JSON.stringify(event.compaction_count)}）`,
+      );
+    }
+  }
 }
 
 function validateByType(errors, event) {
