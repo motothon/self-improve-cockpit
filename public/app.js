@@ -28,7 +28,9 @@ import {
 } from './view-helpers.js';
 import {
   UNMEASURED_LABEL,
+  COMPARISON_CHART_PADDING,
   baselineBadgeText,
+  baselineRatioLabelPosition,
   formatCountOrUnmeasured,
   formatDuration,
   formatPassedTotal,
@@ -39,12 +41,16 @@ import {
   independentVerificationLabel,
   layoutGroupedBars,
   linearTickValues,
+  maxCharsForGroupWidth,
   needsPassRateTrustCaution,
   percentTickValues,
+  truncateAxisLabel,
   trustLabelText,
   trustTone,
+  unmeasuredBarMarker,
   verdictLabel,
   verdictTone,
+  yAxisTitlePosition,
   yMaxForValues,
   yMaxPercent,
 } from './comparison-helpers.js';
@@ -1357,23 +1363,33 @@ function renderGroupedBarPanel({
   showBaseline,
 }) {
   const width = 360;
-  const height = 240;
+  const height = 265;
   const layout = layoutGroupedBars(groups, {
     width,
     height,
     yMax,
     seriesCount: series.length,
-    padding: { top: 20, right: 12, bottom: 48, left: 44 },
+    padding: { ...COMPARISON_CHART_PADDING },
   });
+  const hasUnmeasured = layout.bars.some((b) => !b.measured);
+  const marker = unmeasuredBarMarker();
+  const maxChars = maxCharsForGroupWidth(layout.groupWidth, { fontSize: 8 });
+
+  const legendChildren = series.map((s, i) =>
+    h('span', {}, [
+      h('i', { className: `swatch cmp-${i}` }),
+      text(s.label),
+    ]),
+  );
+  if (hasUnmeasured) {
+    legendChildren.push(
+      h('span', { className: 'muted' }, [text(`破線枠（${marker.mark}）＝${UNMEASURED_LABEL}`)]),
+    );
+  }
 
   const panel = h('div', { className: 'comparison-chart-panel' }, [
     h('h4', { className: 'comparison-chart-title', textContent: title }),
-    h('div', { className: 'chart-legend' }, series.map((s, i) =>
-      h('span', {}, [
-        h('i', { className: `swatch cmp-${i}` }),
-        text(s.label),
-      ]),
-    )),
+    h('div', { className: 'chart-legend' }, legendChildren),
   ]);
 
   const svg = svgEl('svg', {
@@ -1382,6 +1398,15 @@ function renderGroupedBarPanel({
     role: 'img',
     'aria-label': title,
   });
+
+  function labeledGroup(titleText, ...children) {
+    const g = svgEl('g');
+    if (titleText) g.appendChild(svgEl('title', { textContent: String(titleText) }));
+    for (const child of children) {
+      if (child) g.appendChild(child);
+    }
+    return g;
+  }
 
   svg.appendChild(
     svgEl('line', {
@@ -1426,14 +1451,14 @@ function renderGroupedBarPanel({
     );
   }
 
+  const yTitle = yAxisTitlePosition(layout);
   svg.appendChild(
     svgEl('text', {
-      x: String(12),
-      y: String(layout.height / 2),
+      x: String(yTitle.x),
+      y: String(yTitle.y),
       fill: '#4a5a67',
       'font-size': '11',
-      'text-anchor': 'middle',
-      transform: `rotate(-90 12 ${layout.height / 2})`,
+      'text-anchor': yTitle.textAnchor,
       textContent: yAxisLabel,
     }),
   );
@@ -1450,44 +1475,44 @@ function renderGroupedBarPanel({
         'stroke-width': '1.5',
       }),
     );
-    svg.appendChild(
-      svgEl('text', {
-        x: String(layout.plot.x + layout.plot.width - 2),
-        y: String(layout.baselineY - 4),
-        'text-anchor': 'end',
-        fill: '#9b1d2e',
-        'font-size': '10',
-        textContent: '1.0x',
-      }),
-    );
+    const baseLabel = baselineRatioLabelPosition(layout);
+    if (baseLabel) {
+      svg.appendChild(
+        svgEl('text', {
+          x: String(baseLabel.x),
+          y: String(baseLabel.y),
+          'text-anchor': baseLabel.textAnchor,
+          fill: '#9b1d2e',
+          'font-size': '10',
+          textContent: '1.0x',
+        }),
+      );
+    }
   }
 
   for (const bar of layout.bars) {
     const color = series[bar.seriesIndex]?.color ?? CMP_SERIES_COLORS[0];
     if (!bar.measured) {
-      svg.appendChild(
-        svgEl('rect', {
-          x: String(bar.x),
-          y: String(bar.y),
-          width: String(bar.width),
-          height: String(bar.height),
-          fill: 'none',
-          stroke: color,
-          'stroke-dasharray': '3 2',
-          'stroke-width': '1.25',
-          opacity: '0.85',
-        }),
-      );
-      svg.appendChild(
-        svgEl('text', {
-          x: String(bar.labelX),
-          y: String(bar.labelY + 3),
-          'text-anchor': 'middle',
-          fill: '#4a5a67',
-          'font-size': '8',
-          textContent: UNMEASURED_LABEL,
-        }),
-      );
+      const rect = svgEl('rect', {
+        x: String(bar.x),
+        y: String(bar.y),
+        width: String(bar.width),
+        height: String(bar.height),
+        fill: 'none',
+        stroke: color,
+        'stroke-dasharray': '3 2',
+        'stroke-width': '1.25',
+        opacity: '0.85',
+      });
+      const mark = svgEl('text', {
+        x: String(bar.labelX),
+        y: String(bar.labelY + 3),
+        'text-anchor': 'middle',
+        fill: '#4a5a67',
+        'font-size': '10',
+        textContent: marker.mark,
+      });
+      svg.appendChild(labeledGroup(marker.title, rect, mark));
       continue;
     }
     svg.appendChild(
@@ -1502,16 +1527,18 @@ function renderGroupedBarPanel({
   }
 
   for (const center of layout.groupCenters) {
-    svg.appendChild(
-      svgEl('text', {
-        x: String(center.x),
-        y: String(layout.height - 10),
-        'text-anchor': 'middle',
-        fill: '#15202b',
-        'font-size': '9',
-        textContent: center.groupId,
-      }),
-    );
+    const truncated = truncateAxisLabel(center.groupId, maxChars);
+    const labelY = layout.height - 18;
+    const label = svgEl('text', {
+      x: String(center.x),
+      y: String(labelY),
+      'text-anchor': 'middle',
+      fill: '#15202b',
+      'font-size': '8',
+      transform: `rotate(-32 ${center.x} ${labelY})`,
+      textContent: truncated.display,
+    });
+    svg.appendChild(labeledGroup(truncated.full, label));
   }
 
   panel.appendChild(svg);

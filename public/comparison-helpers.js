@@ -5,6 +5,17 @@
 
 export const UNMEASURED_LABEL = '未計測';
 
+/** 棒グラフ内の未計測マーカー（短くして隣接ラベルの重なりを避ける） */
+export const UNMEASURED_BAR_MARK = '—';
+
+/** 条件比較 SVG の既定余白（軸タイトル・1.0x・斜め X ラベル用） */
+export const COMPARISON_CHART_PADDING = {
+  top: 34,
+  right: 36,
+  bottom: 66,
+  left: 52,
+};
+
 export const TRUST_TONES = {
   high: 'ok',
   medium: 'warning',
@@ -343,6 +354,100 @@ export function layoutGroupedBars(groups, opts = {}) {
     baselineY,
     bars,
     groupCenters,
+    groupWidth,
+  };
+}
+
+/**
+ * 条件名を X 軸向けに短縮する。フル名は title 用に保持する。
+ * @param {unknown} label
+ * @param {number} [maxChars]
+ * @returns {{ display: string, full: string, truncated: boolean }}
+ */
+export function truncateAxisLabel(label, maxChars = 12) {
+  const full = String(label ?? '');
+  const limit =
+    typeof maxChars === 'number' && Number.isFinite(maxChars) && maxChars >= 1
+      ? Math.floor(maxChars)
+      : 12;
+  if (full.length <= limit) {
+    return { display: full, full, truncated: false };
+  }
+  if (limit === 1) return { display: '…', full, truncated: true };
+  return { display: `${full.slice(0, limit - 1)}…`, full, truncated: true };
+}
+
+/**
+ * グループ幅から X 軸ラベルの最大文字数を見積もる（斜め配置想定）。
+ * @param {number} groupWidth
+ * @param {{ fontSize?: number, charWidthFactor?: number }} [opts]
+ * @returns {number}
+ */
+export function maxCharsForGroupWidth(groupWidth, opts = {}) {
+  const fontSize = opts.fontSize ?? 8;
+  const factor = opts.charWidthFactor ?? 0.58;
+  const gw = typeof groupWidth === 'number' && Number.isFinite(groupWidth) ? groupWidth : 0;
+  // 斜め配置でも隣・viewBox 端と重ならないよう、グループ幅の 70% に抑える
+  const usable = Math.max(12, gw * 0.7);
+  return Math.max(4, Math.floor(usable / (fontSize * factor)));
+}
+
+/**
+ * 未計測破線枠の中央マーカー。短い記号＋ title 用フル文言。
+ * @returns {{ mark: string, title: string }}
+ */
+export function unmeasuredBarMarker() {
+  return { mark: UNMEASURED_BAR_MARK, title: UNMEASURED_LABEL };
+}
+
+/**
+ * 連続する未計測系列のマーカーが重ならないか（簡易幅モデル）。
+ * @param {Array<{ measured: boolean, labelX: number, width: number }>} barsInGroup
+ * @param {{ markWidth?: number }} [opts]
+ * @returns {boolean}
+ */
+export function unmeasuredMarkersOverlap(barsInGroup, opts = {}) {
+  const markWidth = opts.markWidth ?? 6;
+  const list = (Array.isArray(barsInGroup) ? barsInGroup : [])
+    .filter((b) => b && b.measured === false)
+    .sort((a, b) => a.labelX - b.labelX);
+  for (let i = 1; i < list.length; i += 1) {
+    const prev = list[i - 1];
+    const curr = list[i];
+    const gap = Math.abs(curr.labelX - prev.labelX);
+    if (gap < markWidth) return true;
+  }
+  return false;
+}
+
+/**
+ * 1.0x 基準線ラベルをプロット右外側（viewBox 内）へ置く。
+ * @param {{ plot: { x: number, width: number }, baselineY: number | null, width: number }} layout
+ * @returns {{ x: number, y: number, textAnchor: 'start' } | null}
+ */
+export function baselineRatioLabelPosition(layout) {
+  if (!layout || layout.baselineY == null || !layout.plot) return null;
+  const x = layout.plot.x + layout.plot.width + 4;
+  if (x >= layout.width - 2) return null;
+  return {
+    x,
+    y: layout.baselineY - 4,
+    textAnchor: 'start',
+  };
+}
+
+/**
+ * Y 軸タイトルをプロット上端の左に水平配置（目盛りと重ならない）。
+ * @param {{ plot: { x: number, y: number } }} layout
+ * @returns {{ x: number, y: number, textAnchor: 'start' }}
+ */
+export function yAxisTitlePosition(layout) {
+  const plot = layout?.plot ?? { x: 0, y: 34 };
+  // 最上段目盛り（例: 100% / 2.39x）より上へ離す
+  return {
+    x: plot.x,
+    y: Math.max(12, plot.y - 16),
+    textAnchor: 'start',
   };
 }
 

@@ -4,7 +4,10 @@ import { createServer } from '../server.mjs';
 import { escapeHtml } from '../public/view-helpers.js';
 import {
   UNMEASURED_LABEL,
+  UNMEASURED_BAR_MARK,
+  COMPARISON_CHART_PADDING,
   baselineBadgeText,
+  baselineRatioLabelPosition,
   formatCountOrUnmeasured,
   formatDuration,
   formatPassedTotal,
@@ -16,12 +19,17 @@ import {
   isMeasuredNumber,
   layoutGroupedBars,
   linearTickValues,
+  maxCharsForGroupWidth,
   needsPassRateTrustCaution,
   percentTickValues,
+  truncateAxisLabel,
   trustLabelText,
   trustTone,
+  unmeasuredBarMarker,
+  unmeasuredMarkersOverlap,
   verdictLabel,
   verdictTone,
+  yAxisTitlePosition,
   yMaxForValues,
   yMaxPercent,
 } from '../public/comparison-helpers.js';
@@ -142,6 +150,90 @@ describe('comparison-helpers: 棒グラフレイアウト', () => {
     const expected =
       layout.plot.y + layout.plot.height - (1 / layout.yMax) * layout.plot.height;
     assert.equal(layout.baselineY, expected);
+  });
+
+  test('長い条件名は短縮し、短い条件名はそのまま', () => {
+    const short = truncateAxisLabel('exp-1-base', 12);
+    assert.equal(short.truncated, false);
+    assert.equal(short.display, 'exp-1-base');
+    assert.equal(short.full, 'exp-1-base');
+
+    const long = truncateAxisLabel('exp-4-unmeasured-sample', 12);
+    assert.equal(long.truncated, true);
+    assert.equal(long.full, 'exp-4-unmeasured-sample');
+    assert.ok(long.display.length <= 12);
+    assert.match(long.display, /…$/);
+
+    const demoIds = [
+      'exp-1-base',
+      'exp-2-current',
+      'exp-3-architect',
+      'exp-4-unmeasured-sample',
+    ];
+    const layout = layoutGroupedBars(
+      demoIds.map((id) => ({ id, values: [1, null, null] })),
+      {
+        width: 360,
+        height: 250,
+        yMax: 2,
+        seriesCount: 3,
+        padding: { ...COMPARISON_CHART_PADDING },
+      },
+    );
+    const maxChars = maxCharsForGroupWidth(layout.groupWidth, { fontSize: 8 });
+    assert.ok(maxChars >= 4);
+    for (const center of layout.groupCenters) {
+      const t = truncateAxisLabel(center.groupId, maxChars);
+      assert.ok(t.display.length <= maxChars);
+      assert.equal(t.full, center.groupId);
+      // 推定幅がグループ幅を大きく超えない
+      assert.ok(t.display.length * 8 * 0.58 <= layout.groupWidth * 0.85);
+    }
+  });
+
+  test('連続 null の未計測マーカーは短記号で重ならない', () => {
+    const marker = unmeasuredBarMarker();
+    assert.equal(marker.mark, UNMEASURED_BAR_MARK);
+    assert.equal(marker.title, UNMEASURED_LABEL);
+
+    const layout = layoutGroupedBars(
+      [{ id: 'exp-4-unmeasured-sample', values: [null, null, null] }],
+      {
+        width: 360,
+        height: 250,
+        yMax: 1,
+        seriesCount: 3,
+        padding: { ...COMPARISON_CHART_PADDING },
+      },
+    );
+    const unmeasured = layout.bars.filter((b) => !b.measured);
+    assert.equal(unmeasured.length, 3);
+    assert.equal(unmeasuredMarkersOverlap(unmeasured, { markWidth: 6 }), false);
+  });
+
+  test('1.0x ラベルと Y 軸タイトルはプロット外（余白内）', () => {
+    const layout = layoutGroupedBars(
+      [
+        { id: 'exp-1-base', values: [1, 1] },
+        { id: 'exp-4-unmeasured-sample', values: [0.79, null] },
+      ],
+      {
+        width: 360,
+        height: 250,
+        yMax: 2.2,
+        seriesCount: 2,
+        padding: { ...COMPARISON_CHART_PADDING },
+      },
+    );
+    const base = baselineRatioLabelPosition(layout);
+    assert.ok(base);
+    assert.ok(base.x > layout.plot.x + layout.plot.width);
+    assert.ok(base.x < layout.width);
+    assert.equal(base.textAnchor, 'start');
+
+    const yTitle = yAxisTitlePosition(layout);
+    assert.ok(yTitle.y < layout.plot.y);
+    assert.ok(yTitle.x >= layout.plot.x - 1);
   });
 });
 
