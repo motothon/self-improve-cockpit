@@ -1,6 +1,11 @@
 import { OUTCOMES, ROLES } from './schema.js';
 import { buildConditionComparison } from './comparison.js';
-import { DEFAULT_REPORT_RUBRIC_ID, listReportRubrics } from './report-rubric.js';
+import {
+  DEFAULT_REPORT_RUBRIC_ID,
+  isKnownReportRubricId,
+  listReportRubrics,
+  resolveReportRubricId,
+} from './report-rubric.js';
 import { scoreRecords } from './scoring.js';
 
 export const DEFAULT_CHAR_LIMIT = 4000;
@@ -737,13 +742,30 @@ export function buildDashboardData(workspace, options = {}) {
   const scope = options.scope ?? 'all';
   const project = options.project ?? null;
   const charLimit = options.charLimit ?? options.char_limit ?? DEFAULT_CHAR_LIMIT;
-  const reportRubricId = options.reportRubricId ?? options.report_rubric ?? DEFAULT_REPORT_RUBRIC_ID;
+  const requestedRubric = options.reportRubricId ?? options.report_rubric ?? null;
+  const reportRubricId = resolveReportRubricId(
+    requestedRubric == null || requestedRubric === ''
+      ? DEFAULT_REPORT_RUBRIC_ID
+      : requestedRubric,
+  );
 
   const source = workspace && typeof workspace === 'object' ? workspace : {};
   const allRecords = asArray(source.records);
   const allRules = asArray(source.rules);
   const allBenchmarks = asArray(source.benchmarks);
-  const warnings = asArray(source.warnings);
+  const warnings = copyWarnings(asArray(source.warnings));
+  // 未知 / プロトタイプ汚染キーは既定へフォールバックし、warnings に記録する（§4）
+  if (
+    requestedRubric != null &&
+    requestedRubric !== '' &&
+    !isKnownReportRubricId(requestedRubric)
+  ) {
+    warnings.push({
+      file: 'report_rubric',
+      line: 0,
+      message: `未知の report_rubric ${JSON.stringify(String(requestedRubric))} のため既定 ${DEFAULT_REPORT_RUBRIC_ID} にフォールバックしました`,
+    });
+  }
 
   const records = filterRecords(allRecords, { scope, project });
   const projectCategories = buildProjectCategories(allRecords);
@@ -760,6 +782,7 @@ export function buildDashboardData(workspace, options = {}) {
     empty.char_budget = buildCharBudget(rules, charLimit);
     empty.inventory = buildInventory([], rules);
     empty.projects = buildProjects([]);
+    empty.warnings = warnings;
     empty.condition_comparison = buildConditionComparison([], { reportRubricId });
     return empty;
   }
@@ -777,7 +800,7 @@ export function buildDashboardData(workspace, options = {}) {
     roles: roleReport,
     history: buildHistory(records, benchmarks),
     inventory: buildInventory(records, rules),
-    warnings: copyWarnings(warnings),
+    warnings,
     projects: buildProjects(records),
     char_budget: buildCharBudget(rules, charLimit),
     condition_comparison: buildConditionComparison(records, { reportRubricId }),

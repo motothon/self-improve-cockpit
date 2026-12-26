@@ -274,6 +274,9 @@ function buildSummaryPoints({ isBaseline, hasBaseline, verdict, diff, costRatios
       `自動コンパクション ${hygiene.compaction_count} 回（注意：指示精度低下リスク）`,
     );
   }
+  if (diff.report_quality_delta != null && diff.report_quality_delta !== 0) {
+    points.push(`報告品質 ${formatSigned(diff.report_quality_delta, 'pt')}`);
+  }
   if (costRatios.duration != null) points.push(`所要時間 ${costRatios.duration}x`);
   if (costRatios.tokens != null) points.push(`トークン ${costRatios.tokens}x`);
   if (costRatios.subagents != null) points.push(`サブエージェント ${costRatios.subagents}x`);
@@ -358,6 +361,7 @@ function buildDiffVsBase({
       { value: pass_rate_delta, better: 'up' },
       { value: diff_mutation_score_delta, better: 'up' },
       { value: diff_branch_coverage_delta, better: 'up' },
+      { value: report_quality_delta, better: 'up' },
       { value: unwanted_files_delta, better: 'down' },
       { value: warning_delta, better: 'down' },
       { value: compaction_delta, better: 'down' },

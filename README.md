@@ -62,7 +62,7 @@ node scripts/log-run.mjs \
 
 `--compaction-count <整数>` は `hygiene.compaction_count` に出力します（未指定時はフィールド自体を出さず、0 埋めしません）。`1` 以上は条件比較 UI で自動コンパクション警告になります。
 
-`--report-evidence <json>` は `condition_run` の生データ原本 `report_evidence` を出力します（未指定時はフィールド自体を出さず、0 埋めしません）。報告品質の採点ルールは `GET /api/dashboard?report_rubric=report-v1-strict` のようにクエリで切替えでき、JSONL を書き換えずに再評価できます。
+`--report-evidence <json>` は `condition_run` の生データ原本 `report_evidence` を出力します（未指定時はフィールド自体を出さず、0 埋めしません）。`ci_status` / `claimed_ci_status` は `passed | failed | pending | unknown`、`artifacts[]` は `{ name, kind, format, human_readable, has_summary?, url? }`（`kind`: `test_detail | branch_coverage | mutation | summary | other`、`format`: `html | markdown | json | xml | text | other`）です。報告品質の採点ルールは `GET /api/dashboard?report_rubric=report-v1-strict` のようにクエリで切替えでき、JSONL を書き換えずに再評価できます（未知 ID は既定 `report-v1` へフォールバックし `warnings` に記録）。
 
 実ファイルモードでリロードすると、`条件比較` タブの `condition_comparison.groups` に反映されます。未計測フィールドは 0 埋めせず `null`（UI は「未計測」）のまま扱います。
 

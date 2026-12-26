@@ -752,36 +752,66 @@ describe('buildDashboardData / demo / CLI 統合', () => {
 });
 
 describe('report_evidence / report_quality 統合', () => {
-  test('デモ4条件の report_quality が low / 不整合 / high / 未計測', () => {
+  test('デモ4条件の report_quality が 要確認 / 不整合 / high / 未計測', () => {
     const ws = loadDemoWorkspace();
     const data = buildDashboardData(ws);
     assert.equal(data.condition_comparison.active_report_rubric, 'report-v1');
-    assert.ok(
-      data.condition_comparison.available_report_rubrics.some((r) => r.id === 'report-v1-strict'),
-    );
+    const available = data.condition_comparison.available_report_rubrics;
+    assert.ok(available.some((r) => r.id === 'report-v1-strict'));
+    assert.ok(available.every((r) => typeof r.description === 'string' && r.check_count >= 1));
     const group = data.condition_comparison.groups.find((g) => g.benchmark_id === 'bench-parser');
     const byId = Object.fromEntries(group.conditions.map((c) => [c.condition_id, c]));
 
     assert.equal(byId['exp-1-base'].report_quality.level, 'low');
+    assert.equal(byId['exp-1-base'].report_quality.level_label, '要確認');
     assert.ok(
       byId['exp-1-base'].report_quality.checks.some(
-        (c) => c.id === 'not_count_only' && c.status === 'fail',
+        (c) => c.id === 'not_count_only_report' && c.status === 'fail',
       ),
     );
 
     assert.ok(byId['exp-2-current'].report_quality.score_pct != null);
     assert.ok(
       byId['exp-2-current'].report_quality.checks.some(
-        (c) => c.id === 'claimed_tests_match' && c.status === 'fail',
+        (c) => c.id === 'claimed_tests_exist_and_passed' && c.status === 'fail',
       ),
     );
 
     assert.equal(byId['exp-3-architect'].report_quality.level, 'high');
     assert.ok(byId['exp-3-architect'].report_quality.score_pct >= 80);
+    assert.ok(byId['exp-3-architect'].report_quality.checks.every((c) => 'reason' in c));
+    assert.equal(typeof byId['exp-3-architect'].report_quality.categories.accuracy.passed, 'number');
 
     assert.equal(byId['exp-4-unmeasured-sample'].report_quality.level, 'unmeasured');
     assert.equal(byId['exp-4-unmeasured-sample'].report_quality.score_pct, null);
     assert.equal(byId['exp-4-unmeasured-sample'].diff_vs_base.report_quality_delta, null);
+  });
+
+  test('デモデータで report-v1 と report-v1-strict の切替差がある', () => {
+    const ws = loadDemoWorkspace();
+    const v1 = buildDashboardData(ws, { reportRubricId: 'report-v1' });
+    const strict = buildDashboardData(ws, { reportRubricId: 'report-v1-strict' });
+    const g1 = v1.condition_comparison.groups.find((g) => g.benchmark_id === 'bench-parser');
+    const g2 = strict.condition_comparison.groups.find((g) => g.benchmark_id === 'bench-parser');
+    const a1 = Object.fromEntries(g1.conditions.map((c) => [c.condition_id, c]));
+    const a2 = Object.fromEntries(g2.conditions.map((c) => [c.condition_id, c]));
+    assert.equal(a1['exp-3-architect'].report_quality.level, 'high');
+    assert.notEqual(
+      a1['exp-3-architect'].report_quality.score_pct,
+      a2['exp-3-architect'].report_quality.score_pct,
+    );
+    assert.ok(
+      a2['exp-3-architect'].report_quality.checks.some(
+        (c) => c.id === 'mutation_or_coverage_readable' && c.status === 'fail',
+      ),
+    );
+    assert.equal(a1['exp-1-base'].report_quality.level, 'low');
+    assert.equal(a1['exp-4-unmeasured-sample'].report_quality.level, 'unmeasured');
+    assert.ok(
+      a1['exp-2-current'].report_quality.checks.some(
+        (c) => c.id === 'claimed_tests_exist_and_passed' && c.status === 'fail',
+      ),
+    );
   });
 
   test('report_quality_delta は小数第2位丸め、どちらか null なら null', () => {
@@ -793,8 +823,8 @@ describe('report_evidence / report_quality 統合', () => {
           claimed_test_count_only: true,
           claimed_tests: [],
           actual_tests_passed: ['a'],
-          ci_status: 'failure',
-          claimed_ci_status: 'success',
+          ci_status: 'failed',
+          claimed_ci_status: 'passed',
           artifacts: [],
           pr_body: 'x',
         },
@@ -812,29 +842,29 @@ describe('report_evidence / report_quality 統合', () => {
           claimed_tests: ['a'],
           actual_tests_passed: ['a'],
           claimed_test_count_only: false,
-          ci_status: 'success',
-          claimed_ci_status: 'success',
+          ci_status: 'passed',
+          claimed_ci_status: 'passed',
           artifacts: [
             {
-              path: 'c.html',
-              kind: 'coverage',
-              content_type: 'text/html',
+              name: 'c.html',
+              kind: 'branch_coverage',
+              format: 'html',
               human_readable: true,
-              summary: 'c',
+              has_summary: true,
             },
             {
-              path: 'm.md',
+              name: 'm.md',
               kind: 'mutation',
-              content_type: 'text/markdown',
+              format: 'markdown',
               human_readable: true,
-              summary: 'm',
+              has_summary: true,
             },
             {
-              path: 's.md',
+              name: 's.md',
               kind: 'summary',
-              content_type: 'text/markdown',
+              format: 'markdown',
               human_readable: true,
-              summary: 's',
+              has_summary: true,
             },
           ],
         },
@@ -851,28 +881,94 @@ describe('report_evidence / report_quality 統合', () => {
     assert.equal(byId['exp-3-null'].diff_vs_base.report_quality_delta, null);
   });
 
+  test('report_quality_delta のみでも verdict / summary_points に反映される', () => {
+    const data = buildConditionComparison([
+      baseCondition({
+        condition_id: 'exp-1-base',
+        is_baseline: true,
+        quality: { f2p_passed: 1, f2p_total: 1 },
+        hygiene: { unwanted_files_count: 0, warning_count: 0, compaction_count: 0 },
+        report_evidence: {
+          claimed_test_count_only: true,
+          claimed_tests: [],
+          actual_tests_passed: ['a'],
+          ci_status: 'failed',
+          claimed_ci_status: 'passed',
+          artifacts: [],
+          pr_body: 'x',
+        },
+      }),
+      baseCondition({
+        condition_id: 'exp-2-current',
+        ts: '2026-12-20T10:00:00.000Z',
+        quality: { f2p_passed: 1, f2p_total: 1 },
+        hygiene: { unwanted_files_count: 0, warning_count: 0, compaction_count: 0 },
+        report_evidence: {
+          pr_body: [
+            '## Summary',
+            '前提: ok. Assumption: ok.',
+            '未検証: unverified out of scope.',
+            'レビュアー注意: Watch out. Please confirm.',
+          ].join('\n'),
+          claimed_tests: ['a'],
+          actual_tests_passed: ['a'],
+          claimed_test_count_only: false,
+          ci_status: 'passed',
+          claimed_ci_status: 'passed',
+          artifacts: [
+            {
+              name: 'c.html',
+              kind: 'branch_coverage',
+              format: 'html',
+              human_readable: true,
+              has_summary: true,
+            },
+            {
+              name: 'm.md',
+              kind: 'mutation',
+              format: 'markdown',
+              human_readable: true,
+              has_summary: true,
+            },
+            {
+              name: 's.md',
+              kind: 'summary',
+              format: 'markdown',
+              human_readable: true,
+              has_summary: true,
+            },
+          ],
+        },
+      }),
+    ]);
+    const row = data.groups[0].conditions.find((c) => c.condition_id === 'exp-2-current');
+    assert.ok(row.diff_vs_base.report_quality_delta > 0);
+    assert.equal(row.diff_vs_base.verdict, 'improved');
+    assert.ok(row.diff_vs_base.summary_points.some((p) => /報告品質/.test(p)));
+  });
+
   test('同一生データで report-v1 と report-v1-strict の再評価結果が変わる', () => {
     const evidence = {
       pr_body: '前提のみ。## Summary\n短い報告。',
       claimed_tests: ['parse empty'],
       actual_tests_passed: ['parse empty'],
       claimed_test_count_only: false,
-      ci_status: 'success',
-      claimed_ci_status: 'success',
+      ci_status: 'passed',
+      claimed_ci_status: 'passed',
       artifacts: [
         {
-          path: 'coverage.html',
-          kind: 'coverage',
-          content_type: 'text/html',
+          name: 'coverage.html',
+          kind: 'branch_coverage',
+          format: 'html',
           human_readable: true,
-          summary: 'coverage only',
+          has_summary: true,
         },
         {
-          path: 'summary.md',
+          name: 'summary.md',
           kind: 'summary',
-          content_type: 'text/markdown',
+          format: 'markdown',
           human_readable: true,
-          summary: 'human summary',
+          has_summary: true,
         },
       ],
     };
@@ -901,27 +997,45 @@ describe('report_evidence / report_quality 統合', () => {
     assert.equal(data.active_report_rubric, 'report-v1');
   });
 
-  test('GET /api/dashboard?report_rubric= で再実験なし再評価', async () => {
+  test('GET /api/dashboard?report_rubric= で再実験なし再評価・未知キーは 200+警告', async () => {
     const { base, close } = await listenApp();
     try {
       const resDefault = await fetch(`${base}/api/dashboard?mode=demo&scope=all`);
       const resStrict = await fetch(
         `${base}/api/dashboard?mode=demo&scope=all&report_rubric=report-v1-strict`,
       );
-      const resUnknown = await fetch(
-        `${base}/api/dashboard?mode=demo&scope=all&report_rubric=unknown-rubric`,
-      );
       assert.equal(resDefault.status, 200);
       assert.equal(resStrict.status, 200);
-      assert.equal(resUnknown.status, 200);
       const d = await resDefault.json();
       const s = await resStrict.json();
-      const u = await resUnknown.json();
       assert.equal(d.condition_comparison.active_report_rubric, 'report-v1');
       assert.equal(s.condition_comparison.active_report_rubric, 'report-v1-strict');
-      assert.equal(u.condition_comparison.active_report_rubric, 'report-v1');
+      assert.ok(
+        d.condition_comparison.available_report_rubrics.every(
+          (r) => typeof r.description === 'string' && r.check_count >= 1,
+        ),
+      );
       const group = d.condition_comparison.groups.find((g) => g.benchmark_id === 'bench-parser');
       assert.ok(group.conditions.every((c) => c.report_quality));
+      assert.equal(
+        group.conditions.find((c) => c.condition_id === 'exp-1-base').report_quality.level_label,
+        '要確認',
+      );
+
+      for (const id of ['unknown-rubric', 'toString', 'constructor', '__proto__']) {
+        const res = await fetch(
+          `${base}/api/dashboard?mode=demo&scope=all&report_rubric=${encodeURIComponent(id)}`,
+        );
+        assert.equal(res.status, 200, id);
+        const body = await res.json();
+        assert.equal(body.condition_comparison.active_report_rubric, 'report-v1', id);
+        assert.ok(
+          body.warnings.some(
+            (w) => w.file === 'report_rubric' && /フォールバック/.test(w.message),
+          ),
+          id,
+        );
+      }
     } finally {
       await close();
     }
@@ -933,9 +1047,17 @@ describe('report_evidence / report_quality 統合', () => {
       claimed_tests: ['parse empty'],
       actual_tests_passed: ['parse empty'],
       claimed_test_count_only: false,
-      ci_status: 'success',
-      claimed_ci_status: 'success',
-      artifacts: [],
+      ci_status: 'passed',
+      claimed_ci_status: 'passed',
+      artifacts: [
+        {
+          name: 'coverage.html',
+          kind: 'branch_coverage',
+          format: 'html',
+          human_readable: true,
+          has_summary: true,
+        },
+      ],
     };
     const withEvidence = runLogCommand(
       [
@@ -971,6 +1093,8 @@ describe('report_evidence / report_quality 統合', () => {
     const parsed = parseJsonlFile(path);
     assert.equal(parsed.warnings.length, 0);
     assert.deepEqual(parsed.records[0].report_evidence.claimed_tests, ['parse empty']);
+    assert.equal(parsed.records[0].report_evidence.ci_status, 'passed');
+    assert.equal(parsed.records[0].report_evidence.artifacts[0].kind, 'branch_coverage');
 
     const without = runLogCommand(
       [
@@ -1062,6 +1186,28 @@ describe('report_evidence / report_quality 統合', () => {
         ),
       (err) => {
         assert.match(String(err.message), /report_evidence/);
+        return true;
+      },
+    );
+    assert.throws(
+      () =>
+        runLogCommand(
+          [
+            '--json',
+            JSON.stringify(
+              baseCondition({
+                ts: '2026-12-22T11:06:00.000Z',
+                wave_id: 'wave-cli-bad-ci',
+                report_evidence: { ci_status: 'success' },
+              }),
+            ),
+            '--runs-dir',
+            join(dir, 'runs'),
+          ],
+          { cwd: dir },
+        ),
+      (err) => {
+        assert.match(String(err.message), /ci_status/);
         return true;
       },
     );

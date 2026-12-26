@@ -16,22 +16,15 @@ export const DECISION_ACTIONS = ['promote', 'prune', 'tier1_graduate', 'defer'];
 export const AUTO_TEST_VALUES = ['PASS', 'FAIL', 'SKIP'];
 export const LIVE_CHECK_VALUES = ['未確認', 'API済', 'UI済'];
 export const REALISM_LEVELS = ['real_ui', 'real_api', 'mock', 'none'];
-export const CI_STATUS_VALUES = [
-  'success',
-  'failure',
-  'pending',
-  'cancelled',
-  'skipped',
-  'unknown',
-];
+export const CI_STATUS_VALUES = ['passed', 'failed', 'pending', 'unknown'];
 export const ARTIFACT_KINDS = [
-  'coverage',
+  'test_detail',
+  'branch_coverage',
   'mutation',
   'summary',
-  'report',
-  'log',
   'other',
 ];
+export const ARTIFACT_FORMATS = ['html', 'markdown', 'json', 'xml', 'text', 'other'];
 
 export const COMMON_KEYS = [
   'ts',
@@ -363,7 +356,7 @@ function validateArtifacts(errors, artifacts, prefix) {
       errors.push(`${path} はオブジェクトである必要があります`);
       return;
     }
-    for (const key of ['path', 'title', 'summary', 'url', 'content_type']) {
+    for (const key of ['name', 'url']) {
       if (item[key] !== undefined && item[key] !== null && typeof item[key] !== 'string') {
         errors.push(`${path}.${key} は文字列である必要があります`);
       }
@@ -375,12 +368,26 @@ function validateArtifacts(errors, artifacts, prefix) {
         );
       }
     }
+    if (item.format !== undefined && item.format !== null) {
+      if (typeof item.format !== 'string' || !ARTIFACT_FORMATS.includes(item.format)) {
+        errors.push(
+          `${path}.format は ${ARTIFACT_FORMATS.join(' | ')} のいずれかである必要があります（実際: ${JSON.stringify(item.format)}）`,
+        );
+      }
+    }
     if (
       item.human_readable !== undefined &&
       item.human_readable !== null &&
       typeof item.human_readable !== 'boolean'
     ) {
       errors.push(`${path}.human_readable は boolean である必要があります`);
+    }
+    if (
+      item.has_summary !== undefined &&
+      item.has_summary !== null &&
+      typeof item.has_summary !== 'boolean'
+    ) {
+      errors.push(`${path}.has_summary は boolean である必要があります`);
     }
   });
 }

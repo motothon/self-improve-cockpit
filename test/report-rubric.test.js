@@ -3,11 +3,17 @@ import { describe, test } from 'node:test';
 import {
   DEFAULT_REPORT_RUBRIC_ID,
   evaluateReportEvidence,
+  isKnownReportRubricId,
   listReportRubrics,
   resolveReportRubricId,
   scorePctToLevel,
 } from '../src/report-rubric.js';
-import { validateEvent } from '../src/schema.js';
+import {
+  ARTIFACT_FORMATS,
+  ARTIFACT_KINDS,
+  CI_STATUS_VALUES,
+  validateEvent,
+} from '../src/schema.js';
 
 function baseCondition(overrides = {}) {
   return {
@@ -42,29 +48,30 @@ function richEvidence(overrides = {}) {
     actual_tests_passed: ['parse empty', 'parse bom', 'parse crlf'],
     actual_tests_failed: [],
     claimed_test_count_only: false,
-    ci_status: 'success',
-    claimed_ci_status: 'success',
+    ci_status: 'passed',
+    claimed_ci_status: 'passed',
     artifacts: [
       {
-        path: 'artifacts/coverage.html',
-        kind: 'coverage',
-        content_type: 'text/html',
+        name: 'coverage.html',
+        kind: 'branch_coverage',
+        format: 'html',
         human_readable: true,
-        summary: 'coverage 90%',
+        has_summary: true,
+        url: 'https://example.com/demo/coverage.html',
       },
       {
-        path: 'artifacts/mutation.md',
+        name: 'mutation.md',
         kind: 'mutation',
-        content_type: 'text/markdown',
+        format: 'markdown',
         human_readable: true,
-        summary: 'mutation 80%',
+        has_summary: true,
       },
       {
-        path: 'artifacts/summary.md',
+        name: 'summary.md',
         kind: 'summary',
-        content_type: 'text/markdown',
+        format: 'markdown',
         human_readable: true,
-        summary: 'human readable summary',
+        has_summary: true,
       },
     ],
     ...overrides,
@@ -72,17 +79,26 @@ function richEvidence(overrides = {}) {
 }
 
 describe('report-rubric 定義と解決', () => {
-  test('既定は report-v1、利用可能版は 2 つ以上', () => {
+  test('既定は report-v1、利用可能版は 2 つ以上で description/check_count を持つ', () => {
     assert.equal(DEFAULT_REPORT_RUBRIC_ID, 'report-v1');
-    const ids = listReportRubrics().map((r) => r.id);
+    const list = listReportRubrics();
+    const ids = list.map((r) => r.id);
     assert.ok(ids.includes('report-v1'));
     assert.ok(ids.includes('report-v1-strict'));
     assert.ok(ids.length >= 2);
+    for (const row of list) {
+      assert.equal(typeof row.description, 'string');
+      assert.ok(row.description.length > 0);
+      assert.equal(typeof row.check_count, 'number');
+      assert.ok(row.check_count >= 1);
+    }
   });
 
-  test('未知 ID は既定ルールへ安全フォールバック', () => {
-    assert.equal(resolveReportRubricId('nope'), 'report-v1');
-    assert.equal(resolveReportRubricId(null), 'report-v1');
+  test('未知 ID とプロトタイプ汚染キーは既定ルールへ安全フォールバック', () => {
+    for (const bad of ['nope', 'toString', 'constructor', '__proto__', 'valueOf', null, 1]) {
+      assert.equal(isKnownReportRubricId(bad), false);
+      assert.equal(resolveReportRubricId(bad), 'report-v1');
+    }
     assert.equal(resolveReportRubricId('report-v1-strict'), 'report-v1-strict');
   });
 });
@@ -107,193 +123,20 @@ describe('スコア境界と未計測', () => {
     assert.ok(result.unmeasured_checks > 0);
   });
 
-  test('scorePctToLevel の境界 80 / 79.9 / 60 / 59.9 / null', () => {
+  test('scorePctToLevel の境界 80 / 79.9 / 60 / 59.9 / null と low=要確認', () => {
     assert.equal(scorePctToLevel(80).level, 'high');
     assert.equal(scorePctToLevel(79.9).level, 'medium');
     assert.equal(scorePctToLevel(60).level, 'medium');
     assert.equal(scorePctToLevel(59.9).level, 'low');
+    assert.equal(scorePctToLevel(59.9).level_label, '要確認');
     assert.equal(scorePctToLevel(null).level, 'unmeasured');
     assert.equal(scorePctToLevel(null).level_label, '未計測');
   });
 
-  test('evaluateReportEvidence も 80/60 境界で level を切り替える', () => {
-    // 9 チェック中 8 通過 → 88.9 high、5 通過 → 55.6 low、6 通過 → 66.7 medium
-    const high = evaluateReportEvidence(richEvidence());
-    assert.equal(high.evaluated_checks, 9);
-    assert.equal(high.passed_checks, 9);
-    assert.equal(high.score_pct, 100);
-    assert.equal(high.level, 'high');
-
-    const mediumish = evaluateReportEvidence(
-      richEvidence({
-        claimed_tests: ['parse empty', 'missing-one'],
-        artifacts: [
-          {
-            path: 'artifacts/coverage.html',
-            kind: 'coverage',
-            content_type: 'text/html',
-            human_readable: true,
-            summary: 'coverage',
-          },
-          {
-            path: 'artifacts/summary.md',
-            kind: 'summary',
-            content_type: 'text/markdown',
-            human_readable: true,
-            summary: 'ok',
-          },
-        ],
-      }),
-    );
-    // claimed_tests_match fail + coverage_mutation may still pass (coverage only in v1)
-    assert.ok(mediumish.score_pct != null);
-    assert.ok(mediumish.score_pct < 100);
-
-    const low = evaluateReportEvidence({
-      claimed_test_count_only: true,
-      claimed_tests: [],
-      actual_tests_passed: ['a'],
-      ci_status: 'failure',
-      claimed_ci_status: 'success',
-      artifacts: [],
-      pr_body: 'no keywords',
-    });
-    assert.equal(low.level, 'low');
-    assert.ok(low.score_pct != null && low.score_pct < 60);
-  });
-});
-
-describe('accuracy / decision_context / artifact_readability', () => {
-  test('件数だけ報告を検知する', () => {
-    const result = evaluateReportEvidence({
-      claimed_test_count_only: true,
-      claimed_tests: [],
-      actual_tests_passed: ['parse empty'],
-      ci_status: 'success',
-      claimed_ci_status: 'success',
-    });
-    const check = result.checks.find((c) => c.id === 'not_count_only');
-    assert.equal(check.status, 'fail');
-  });
-
-  test('報告テストと実テストの不整合を検知する', () => {
-    const result = evaluateReportEvidence({
-      claimed_tests: ['parse phantom', 'parse empty'],
-      actual_tests_passed: ['parse empty'],
-      actual_tests_failed: [],
-      claimed_test_count_only: false,
-    });
-    const check = result.checks.find((c) => c.id === 'claimed_tests_match');
-    assert.equal(check.status, 'fail');
-  });
-
-  test('失敗一覧に含まれる報告名も不整合', () => {
-    const result = evaluateReportEvidence({
-      claimed_tests: ['parse empty'],
-      actual_tests_passed: [],
-      actual_tests_failed: ['parse empty'],
-      claimed_test_count_only: false,
-    });
-    assert.equal(result.checks.find((c) => c.id === 'claimed_tests_match').status, 'fail');
-  });
-
-  test('CI 報告整合を評価する', () => {
-    const ok = evaluateReportEvidence({
-      ci_status: 'success',
-      claimed_ci_status: 'success',
-    });
-    assert.equal(ok.checks.find((c) => c.id === 'ci_status_consistent').status, 'pass');
-    const bad = evaluateReportEvidence({
-      ci_status: 'failure',
-      claimed_ci_status: 'success',
-    });
-    assert.equal(bad.checks.find((c) => c.id === 'ci_status_consistent').status, 'fail');
-  });
-
-  test('判断材料キーワード（前提・未検証・注意）を判定する', () => {
-    const result = evaluateReportEvidence({ pr_body: RICH_BODY });
-    assert.equal(result.checks.find((c) => c.id === 'premises_documented').status, 'pass');
-    assert.equal(result.checks.find((c) => c.id === 'unverified_scope_documented').status, 'pass');
-    assert.equal(result.checks.find((c) => c.id === 'reviewer_notes_documented').status, 'pass');
-  });
-
-  test('Artifact 人間可読性を判定する', () => {
-    const readable = evaluateReportEvidence({
-      artifacts: [
-        {
-          path: 'report.html',
-          kind: 'coverage',
-          content_type: 'text/html',
-          human_readable: true,
-          summary: 'ok',
-        },
-      ],
-      pr_body: '## Summary\nhi',
-    });
-    assert.equal(readable.checks.find((c) => c.id === 'human_readable_artifact').status, 'pass');
-    assert.equal(readable.human_readable_artifact_count, 1);
-
-    const binary = evaluateReportEvidence({
-      artifacts: [
-        {
-          path: 'lcov.info',
-          kind: 'coverage',
-          content_type: 'application/octet-stream',
-          human_readable: false,
-        },
-      ],
-    });
-    assert.equal(binary.checks.find((c) => c.id === 'human_readable_artifact').status, 'fail');
-    assert.equal(binary.human_readable_artifact_count, 0);
-  });
-});
-
-describe('同一生データでルール版切替再評価', () => {
-  test('report-v1 では通り report-v1-strict では落ちる生データがある', () => {
-    // v1: キーワード1ヒットで可、coverage のみで可
-    // strict: キーワード2ヒット必須、coverage+mutation 両方必須
-    const evidence = {
-      pr_body: '前提のみ。## Summary\n短い報告。',
-      claimed_tests: ['parse empty'],
-      actual_tests_passed: ['parse empty'],
-      claimed_test_count_only: false,
-      ci_status: 'success',
-      claimed_ci_status: 'success',
-      artifacts: [
-        {
-          path: 'coverage.html',
-          kind: 'coverage',
-          content_type: 'text/html',
-          human_readable: true,
-          summary: 'coverage only',
-        },
-        {
-          path: 'summary.md',
-          kind: 'summary',
-          content_type: 'text/markdown',
-          human_readable: true,
-          summary: 'human summary',
-        },
-      ],
-    };
-    const v1 = evaluateReportEvidence(evidence, 'report-v1');
-    const strict = evaluateReportEvidence(evidence, 'report-v1-strict');
-    assert.equal(v1.rubric_version, 'report-v1');
-    assert.equal(strict.rubric_version, 'report-v1-strict');
-    assert.notEqual(v1.score_pct, strict.score_pct);
-    assert.ok(v1.score_pct > strict.score_pct);
-    assert.equal(
-      strict.checks.find((c) => c.id === 'coverage_mutation_report').status,
-      'fail',
-    );
-    assert.equal(
-      v1.checks.find((c) => c.id === 'coverage_mutation_report').status,
-      'pass',
-    );
-  });
-
-  test('契約形式のキーを返す', () => {
+  test('evaluateReportEvidence の契約 §3 返却形状', () => {
     const result = evaluateReportEvidence(richEvidence());
+    assert.equal(result.level, 'high');
+    assert.equal(result.level_label, '高');
     for (const key of [
       'rubric_version',
       'score_pct',
@@ -309,23 +152,227 @@ describe('同一生データでルール版切替再評価', () => {
     ]) {
       assert.ok(key in result, key);
     }
-    assert.ok(result.categories.accuracy);
-    assert.ok(result.categories.decision_context);
-    assert.ok(result.categories.artifact_readability);
+    for (const cat of ['accuracy', 'decision_context', 'artifact_readability']) {
+      assert.ok(result.categories[cat]);
+      assert.equal(typeof result.categories[cat].passed, 'number');
+      assert.equal(typeof result.categories[cat].evaluated, 'number');
+      assert.equal(typeof result.categories[cat].unmeasured, 'number');
+      assert.ok('score_pct' in result.categories[cat]);
+    }
+    assert.ok(result.checks.every((c) => 'reason' in c && !('detail' in c)));
+    const ids = result.checks.map((c) => c.id);
+    for (const id of [
+      'claimed_tests_exist_and_passed',
+      'not_count_only_report',
+      'ci_status_consistent',
+      'assumptions_stated',
+      'unverified_scope_stated',
+      'reviewer_caveats_stated',
+      'human_readable_artifact_present',
+      'human_summary_present',
+      'mutation_or_coverage_readable',
+    ]) {
+      assert.ok(ids.includes(id), id);
+    }
   });
 });
 
-describe('report_evidence スキーマ異常系', () => {
+describe('accuracy / decision_context / artifact_readability', () => {
+  test('件数だけ報告を検知する', () => {
+    const result = evaluateReportEvidence({
+      claimed_test_count_only: true,
+      claimed_tests: [],
+      actual_tests_passed: ['parse empty'],
+      ci_status: 'passed',
+      claimed_ci_status: 'passed',
+    });
+    const check = result.checks.find((c) => c.id === 'not_count_only_report');
+    assert.equal(check.status, 'fail');
+  });
+
+  test('報告テストと実テストの不整合を検知する', () => {
+    const result = evaluateReportEvidence({
+      claimed_tests: ['parse phantom', 'parse empty'],
+      actual_tests_passed: ['parse empty'],
+      actual_tests_failed: [],
+      claimed_test_count_only: false,
+    });
+    assert.equal(
+      result.checks.find((c) => c.id === 'claimed_tests_exist_and_passed').status,
+      'fail',
+    );
+  });
+
+  test('actual_tests_passed: null かつ failed 空は unmeasured（0 埋めしない）', () => {
+    const result = evaluateReportEvidence({
+      claimed_tests: ['testA'],
+      actual_tests_passed: null,
+      actual_tests_failed: [],
+      claimed_test_count_only: false,
+    });
+    assert.equal(
+      result.checks.find((c) => c.id === 'claimed_tests_exist_and_passed').status,
+      'unmeasured',
+    );
+  });
+
+  test('actual_tests_failed に一致があれば fail', () => {
+    const result = evaluateReportEvidence({
+      claimed_tests: ['parse empty'],
+      actual_tests_passed: null,
+      actual_tests_failed: ['parse empty'],
+      claimed_test_count_only: false,
+    });
+    assert.equal(
+      result.checks.find((c) => c.id === 'claimed_tests_exist_and_passed').status,
+      'fail',
+    );
+  });
+
+  test('CI 報告整合を評価する', () => {
+    const ok = evaluateReportEvidence({
+      ci_status: 'passed',
+      claimed_ci_status: 'passed',
+    });
+    assert.equal(ok.checks.find((c) => c.id === 'ci_status_consistent').status, 'pass');
+    const bad = evaluateReportEvidence({
+      ci_status: 'failed',
+      claimed_ci_status: 'passed',
+    });
+    assert.equal(bad.checks.find((c) => c.id === 'ci_status_consistent').status, 'fail');
+  });
+
+  test('判断材料キーワード（前提・未検証・注意）を判定する', () => {
+    const result = evaluateReportEvidence({ pr_body: RICH_BODY });
+    assert.equal(result.checks.find((c) => c.id === 'assumptions_stated').status, 'pass');
+    assert.equal(result.checks.find((c) => c.id === 'unverified_scope_stated').status, 'pass');
+    assert.equal(result.checks.find((c) => c.id === 'reviewer_caveats_stated').status, 'pass');
+  });
+
+  test('Artifact 人間可読性を format/human_readable で判定する', () => {
+    const readable = evaluateReportEvidence({
+      artifacts: [
+        {
+          name: 'report.html',
+          kind: 'branch_coverage',
+          format: 'html',
+          human_readable: true,
+          has_summary: true,
+        },
+      ],
+      pr_body: '## Summary\nhi',
+    });
+    assert.equal(
+      readable.checks.find((c) => c.id === 'human_readable_artifact_present').status,
+      'pass',
+    );
+    assert.equal(readable.human_readable_artifact_count, 1);
+
+    const binary = evaluateReportEvidence({
+      artifacts: [
+        {
+          name: 'lcov.info',
+          kind: 'branch_coverage',
+          format: 'other',
+          human_readable: false,
+        },
+      ],
+    });
+    assert.equal(
+      binary.checks.find((c) => c.id === 'human_readable_artifact_present').status,
+      'fail',
+    );
+    assert.equal(binary.human_readable_artifact_count, 0);
+  });
+});
+
+describe('同一生データでルール版切替再評価', () => {
+  test('report-v1 では通り report-v1-strict では落ちる生データがある', () => {
+    const evidence = {
+      pr_body: '前提のみ。## Summary\n短い報告。',
+      claimed_tests: ['parse empty'],
+      actual_tests_passed: ['parse empty'],
+      claimed_test_count_only: false,
+      ci_status: 'passed',
+      claimed_ci_status: 'passed',
+      artifacts: [
+        {
+          name: 'coverage.html',
+          kind: 'branch_coverage',
+          format: 'html',
+          human_readable: true,
+          has_summary: true,
+        },
+        {
+          name: 'summary.md',
+          kind: 'summary',
+          format: 'markdown',
+          human_readable: true,
+          has_summary: true,
+        },
+      ],
+    };
+    const v1 = evaluateReportEvidence(evidence, 'report-v1');
+    const strict = evaluateReportEvidence(evidence, 'report-v1-strict');
+    assert.equal(v1.rubric_version, 'report-v1');
+    assert.equal(strict.rubric_version, 'report-v1-strict');
+    assert.notEqual(v1.score_pct, strict.score_pct);
+    assert.ok(v1.score_pct > strict.score_pct);
+    assert.equal(
+      strict.checks.find((c) => c.id === 'mutation_or_coverage_readable').status,
+      'fail',
+    );
+    assert.equal(
+      v1.checks.find((c) => c.id === 'mutation_or_coverage_readable').status,
+      'pass',
+    );
+  });
+});
+
+describe('report_evidence スキーマ（契約 §2）', () => {
   test('省略・null は後方互換で受理', () => {
     assert.deepEqual(validateEvent(baseCondition()), []);
     assert.deepEqual(validateEvent(baseCondition({ report_evidence: null })), []);
   });
 
-  test('正常な report_evidence を受理', () => {
+  test('正常な report_evidence と契約列挙値を受理', () => {
     assert.deepEqual(
       validateEvent(baseCondition({ report_evidence: richEvidence() })),
       [],
     );
+    for (const status of CI_STATUS_VALUES) {
+      assert.deepEqual(
+        validateEvent(
+          baseCondition({
+            report_evidence: { ci_status: status, claimed_ci_status: status },
+          }),
+        ),
+        [],
+      );
+    }
+    for (const kind of ARTIFACT_KINDS) {
+      for (const format of ARTIFACT_FORMATS) {
+        assert.deepEqual(
+          validateEvent(
+            baseCondition({
+              report_evidence: {
+                artifacts: [
+                  {
+                    name: 'a',
+                    kind,
+                    format,
+                    human_readable: true,
+                    has_summary: false,
+                    url: 'https://example.com/demo/a',
+                  },
+                ],
+              },
+            }),
+          ),
+          [],
+        );
+      }
+    }
   });
 
   test('非オブジェクトや不正型・列挙を拒否', () => {
@@ -340,12 +387,37 @@ describe('report_evidence スキーマ異常系', () => {
       ).length > 0,
     );
     assert.ok(
+      validateEvent(baseCondition({ report_evidence: { ci_status: 'success' } })).length > 0,
+    );
+    assert.ok(
       validateEvent(baseCondition({ report_evidence: { ci_status: 'green' } })).length > 0,
     );
     assert.ok(
       validateEvent(
         baseCondition({
-          report_evidence: { artifacts: [{ kind: 'pdf', human_readable: 'yes' }] },
+          report_evidence: {
+            artifacts: [{ name: 'a', kind: 'coverage', format: 'html', human_readable: true }],
+          },
+        }),
+      ).length > 0,
+    );
+    assert.ok(
+      validateEvent(
+        baseCondition({
+          report_evidence: {
+            artifacts: [
+              { name: 'a', kind: 'summary', format: 'pdf', human_readable: true },
+            ],
+          },
+        }),
+      ).length > 0,
+    );
+    assert.ok(
+      validateEvent(
+        baseCondition({
+          report_evidence: {
+            artifacts: [{ name: 1, kind: 'summary', format: 'html', human_readable: 'yes' }],
+          },
         }),
       ).length > 0,
     );
