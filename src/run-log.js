@@ -26,7 +26,12 @@ export const USAGE = `使い方:
   --dry-run          検証のみ行い、ファイルへは書き込まない
   --help             このヘルプを表示
 
-event_type: outcome | role_metrics | ablation | mini_bench | decision | verification
+event_type: outcome | role_metrics | ablation | mini_bench | decision | verification | condition_run
+condition_run の例:
+  --event-type condition_run --condition-id exp-1-base --is-baseline true \\
+    --quality '{"f2p_passed":3,"f2p_total":4,"diff_branch_coverage":72}' \\
+    --cost '{"duration_sec":120,"tokens_total":45000}' --hygiene '{"unwanted_files":[]}' \\
+    --treatment '{"activations":[{"kind":"role","name":"reviewer","count":0}]}'
 ts を省略すると現在時刻（ISO-8601）を補完し、
 runs/YYYY-MM-DD_<project_id>_<wave_id>.jsonl へ 1 行追記します。
 終了コード: 0 成功 / 1 検証エラー・書き込み拒否 / 2 使い方の誤り`;

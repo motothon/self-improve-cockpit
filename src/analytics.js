@@ -1,4 +1,5 @@
 import { OUTCOMES, ROLES } from './schema.js';
+import { buildConditionComparison } from './comparison.js';
 import { scoreRecords } from './scoring.js';
 
 export const DEFAULT_CHAR_LIMIT = 4000;
@@ -718,6 +719,7 @@ function emptyDashboard(warnings, charLimit) {
     warnings: copyWarnings(warnings),
     projects: [],
     char_budget: buildCharBudget([], charLimit),
+    condition_comparison: { groups: [] },
   };
 }
 
@@ -751,6 +753,7 @@ export function buildDashboardData(workspace, options = {}) {
     empty.char_budget = buildCharBudget(rules, charLimit);
     empty.inventory = buildInventory([], rules);
     empty.projects = buildProjects([]);
+    empty.condition_comparison = buildConditionComparison(records);
     return empty;
   }
 
@@ -770,5 +773,6 @@ export function buildDashboardData(workspace, options = {}) {
     warnings: copyWarnings(warnings),
     projects: buildProjects(records),
     char_budget: buildCharBudget(rules, charLimit),
+    condition_comparison: buildConditionComparison(records),
   };
 }
