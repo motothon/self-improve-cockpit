@@ -753,7 +753,6 @@ export function buildDashboardData(workspace, options = {}) {
     empty.char_budget = buildCharBudget(rules, charLimit);
     empty.inventory = buildInventory([], rules);
     empty.projects = buildProjects([]);
-    empty.condition_comparison = buildConditionComparison(records);
     return empty;
   }
 

@@ -24,16 +24,18 @@ function copyStringArray(value) {
 }
 
 /**
- * 倍率: ベースが 0 / null、または現在値が null のときは Infinity/NaN/0 にせず null。
+ * 倍率: ベースが 0 / null / 非有限、または現在値が非有限のときは Infinity/NaN/0 にせず null。
  */
 export function safeRatio(curr, base) {
-  return curr != null && base != null && base > 0
+  return Number.isFinite(curr) && Number.isFinite(base) && base > 0
     ? Math.round((curr / base) * 100) / 100
     : null;
 }
 
 function delta(curr, base) {
-  return curr != null && base != null ? curr - base : null;
+  if (curr == null || base == null) return null;
+  const value = Math.round((curr - base) * 100) / 100;
+  return Object.is(value, -0) ? 0 : value;
 }
 
 function resolveBenchmarkId(record) {
@@ -87,15 +89,20 @@ function computePassRate(quality) {
   if (!quality || typeof quality !== 'object') return null;
   const explicit = numOrNull(quality.pass_rate);
   if (explicit != null) return explicit;
-  const hasF2p = typeof quality.f2p_total === 'number';
-  const hasP2p = typeof quality.p2p_total === 'number';
-  if (!hasF2p && !hasP2p) return null;
-  const f2pTotal = hasF2p ? quality.f2p_total : 0;
-  const p2pTotal = hasP2p ? quality.p2p_total : 0;
-  if (f2pTotal + p2pTotal <= 0) return null;
-  const f2pPassed = typeof quality.f2p_passed === 'number' ? quality.f2p_passed : 0;
-  const p2pPassed = typeof quality.p2p_passed === 'number' ? quality.p2p_passed : 0;
-  return Math.round(((f2pPassed + p2pPassed) / (f2pTotal + p2pTotal)) * 1000) / 10;
+  const f2pTotal = numOrNull(quality.f2p_total);
+  const p2pTotal = numOrNull(quality.p2p_total);
+  const f2pPassed = numOrNull(quality.f2p_passed);
+  const p2pPassed = numOrNull(quality.p2p_passed);
+  // total がある側は passed も計測済みであること（未計測を 0 埋めしない）
+  if (f2pTotal == null && p2pTotal == null) return null;
+  if (f2pTotal != null && f2pPassed == null) return null;
+  if (p2pTotal != null && p2pPassed == null) return null;
+  const ft = f2pTotal ?? 0;
+  const pt = p2pTotal ?? 0;
+  if (ft + pt <= 0) return null;
+  const fp = f2pTotal != null ? f2pPassed : 0;
+  const pp = p2pTotal != null ? p2pPassed : 0;
+  return Math.round(((fp + pp) / (ft + pt)) * 1000) / 10;
 }
 
 export function trustFromQuality(coverage, mutation, independent) {
