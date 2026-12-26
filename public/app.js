@@ -31,7 +31,9 @@ import {
   COMPARISON_CHART_PADDING,
   baselineBadgeText,
   baselineRatioLabelPosition,
+  formatCompactionCount,
   formatCountOrUnmeasured,
+  needsCompactionWarning,
   formatDuration,
   formatPassedTotal,
   formatPercentOrUnmeasured,
@@ -1171,7 +1173,7 @@ function renderBenchmarks(benchmarks) {
 
 /* ---------- Tab: 条件比較 ---------- */
 
-const CMP_SERIES_COLORS = ['#0b6e4f', '#3a6280', '#8a5a00'];
+const CMP_SERIES_COLORS = ['#0b6e4f', '#3a6280', '#8a5a00', '#6b4c7a'];
 
 function resolveComparisonGroup(groups) {
   const list = Array.isArray(groups) ? groups : [];
@@ -1321,6 +1323,7 @@ function renderComparisonCharts(conditions) {
   const hygieneValues = conditions.flatMap((c) => [
     c.hygiene?.unwanted_files_count,
     c.hygiene?.warning_count,
+    c.hygiene?.compaction_count,
     c.treatment?.unfired_count,
   ]);
   const hygieneYMax = yMaxForValues(hygieneValues, { fallback: 1 });
@@ -1334,6 +1337,7 @@ function renderComparisonCharts(conditions) {
       series: [
         { key: 'unwanted', label: '不要ファイル混入数', color: CMP_SERIES_COLORS[0] },
         { key: 'warnings', label: '警告数', color: CMP_SERIES_COLORS[1] },
+        { key: 'compaction', label: '自動コンパクション', color: CMP_SERIES_COLORS[3] },
         { key: 'unfired', label: '未発火スキル/役数', color: CMP_SERIES_COLORS[2] },
       ],
       groups: conditions.map((c) => ({
@@ -1341,6 +1345,7 @@ function renderComparisonCharts(conditions) {
         values: [
           c.hygiene?.unwanted_files_count,
           c.hygiene?.warning_count,
+          c.hygiene?.compaction_count,
           c.treatment?.unfired_count,
         ],
       })),
@@ -1696,6 +1701,19 @@ function renderHygieneCell(condition) {
     details.appendChild(stringList(hy.warnings));
     wrap.appendChild(details);
   }
+
+  const compactionCount = hy.compaction_count;
+  const compactionWarn =
+    hy.compaction_warning === true || needsCompactionWarning(compactionCount);
+  wrap.appendChild(
+    h('div', { className: 'cmp-metric' }, [
+      h('span', { className: 'cmp-metric-label', textContent: '自動コンパクション回数' }),
+      h('span', {
+        className: compactionWarn ? 'badge warning compaction-warning' : 'cmp-metric-value',
+        textContent: formatCompactionCount(compactionCount),
+      }),
+    ]),
+  );
   return wrap;
 }
 

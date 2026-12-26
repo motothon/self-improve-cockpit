@@ -6,8 +6,11 @@ import {
   UNMEASURED_LABEL,
   UNMEASURED_BAR_MARK,
   COMPARISON_CHART_PADDING,
+  COMPACTION_WARNING_SUFFIX,
   baselineBadgeText,
   baselineRatioLabelPosition,
+  barsClipViewBox,
+  formatCompactionCount,
   formatCountOrUnmeasured,
   formatDuration,
   formatPassedTotal,
@@ -20,6 +23,7 @@ import {
   layoutGroupedBars,
   linearTickValues,
   maxCharsForGroupWidth,
+  needsCompactionWarning,
   needsPassRateTrustCaution,
   percentTickValues,
   truncateAxisLabel,
@@ -237,6 +241,105 @@ describe('comparison-helpers: 棒グラフレイアウト', () => {
   });
 });
 
+describe('comparison-helpers: compaction_count 警告表示', () => {
+  test('null / 0 / 1 以上の表示と警告判定', () => {
+    assert.equal(formatCompactionCount(null), UNMEASURED_LABEL);
+    assert.equal(formatCompactionCount(undefined), UNMEASURED_LABEL);
+    assert.equal(formatCompactionCount(0), '0回');
+    assert.equal(formatCompactionCount(1), `1回${COMPACTION_WARNING_SUFFIX}`);
+    assert.equal(formatCompactionCount(2), `2回${COMPACTION_WARNING_SUFFIX}`);
+    assert.equal(needsCompactionWarning(null), false);
+    assert.equal(needsCompactionWarning(0), false);
+    assert.equal(needsCompactionWarning(1), true);
+    assert.equal(needsCompactionWarning(2), true);
+  });
+});
+
+describe('comparison-helpers: パネルC 4系列レイアウト', () => {
+  const demoIds = [
+    'exp-1-base',
+    'exp-2-current',
+    'exp-3-architect',
+    'exp-4-unmeasured-sample',
+  ];
+
+  function panelCGroups() {
+    return [
+      { id: 'exp-1-base', values: [0, 0, 0, 1] },
+      { id: 'exp-2-current', values: [0, 1, 2, 0] },
+      { id: 'exp-3-architect', values: [1, 0, 0, 1] },
+      { id: 'exp-4-unmeasured-sample', values: [null, null, null, 0] },
+    ];
+  }
+
+  function assertNoOverlapOrClip(layout) {
+    assert.equal(barsClipViewBox(layout), false);
+    assert.equal(layout.bars.length, 16);
+    for (const gi of [0, 1, 2, 3]) {
+      const inGroup = layout.bars.filter((b) => b.groupIndex === gi);
+      assert.equal(unmeasuredMarkersOverlap(inGroup, { markWidth: 6 }), false);
+    }
+    const maxChars = maxCharsForGroupWidth(layout.groupWidth, { fontSize: 8 });
+    for (const center of layout.groupCenters) {
+      const t = truncateAxisLabel(center.groupId, maxChars);
+      assert.ok(t.display.length <= maxChars);
+      assert.ok(center.x >= 0 && center.x <= layout.width);
+      assert.ok(t.display.length * 8 * 0.58 <= layout.groupWidth * 0.85);
+    }
+    const unmeasured = layout.bars.filter((b) => !b.measured);
+    assert.ok(unmeasured.length >= 3);
+    for (const bar of unmeasured) {
+      assert.equal(bar.value, null);
+      assert.ok(bar.x + bar.width <= layout.width + 0.01);
+    }
+  }
+
+  test('1440px 相当パネル幅で 4条件×4系列が重ならず見切れない', () => {
+    // 3列グリッド想定のパネル内幅（ページ 1440px）
+    const layout = layoutGroupedBars(panelCGroups(), {
+      width: 420,
+      height: 265,
+      yMax: 2.2,
+      seriesCount: 4,
+      padding: { ...COMPARISON_CHART_PADDING },
+    });
+    assertNoOverlapOrClip(layout);
+    assert.equal(layout.bars.find((b) => b.groupIndex === 1 && b.seriesIndex === 2).value, 2);
+    assert.equal(layout.bars.find((b) => b.groupIndex === 3 && b.seriesIndex === 2).measured, false);
+  });
+
+  test('900px 相当パネル幅で 4条件×4系列が重ならず見切れない', () => {
+    const layout = layoutGroupedBars(panelCGroups(), {
+      width: 260,
+      height: 265,
+      yMax: 2.2,
+      seriesCount: 4,
+      padding: { ...COMPARISON_CHART_PADDING },
+    });
+    assertNoOverlapOrClip(layout);
+    for (const id of demoIds) {
+      assert.ok(layout.groupCenters.some((c) => c.groupId === id));
+    }
+  });
+
+  test('既定 SVG 幅 360 でも 4系列の未計測マーカーが重ならない', () => {
+    const layout = layoutGroupedBars(
+      [{ id: 'exp-4-unmeasured-sample', values: [null, null, null, null] }],
+      {
+        width: 360,
+        height: 265,
+        yMax: 1,
+        seriesCount: 4,
+        padding: { ...COMPARISON_CHART_PADDING },
+      },
+    );
+    const unmeasured = layout.bars.filter((b) => !b.measured);
+    assert.equal(unmeasured.length, 4);
+    assert.equal(unmeasuredMarkersOverlap(unmeasured, { markWidth: 6 }), false);
+    assert.equal(barsClipViewBox(layout), false);
+  });
+});
+
 describe('comparison-helpers: XSS と履歴軸ラベル', () => {
   test('API 由来文字列は escapeHtml で無害化できる', () => {
     const dirty = `<img src=x onerror="alert('xss')">`;
@@ -282,6 +385,8 @@ describe('静的配信: 条件比較タブ要素', () => {
       assert.match(js, /renderComparison/);
       assert.match(js, /comparison-helpers\.js/);
       assert.match(js, /合格率 \(%\)/);
+      assert.match(js, /自動コンパクション/);
+      assert.match(js, /formatCompactionCount/);
       assert.equal(js.includes('innerHTML'), false);
 
       const dash = await fetch(`${base}/api/dashboard?mode=demo&scope=all`);
@@ -292,6 +397,11 @@ describe('静的配信: 条件比較タブ要素', () => {
       assert.ok(group);
       assert.equal(group.baseline_condition_id, 'exp-1-base');
       assert.ok(group.conditions.some((c) => c.condition_id === 'exp-2-current'));
+      const byId = Object.fromEntries(group.conditions.map((c) => [c.condition_id, c]));
+      assert.equal(byId['exp-1-base'].hygiene.compaction_count, 0);
+      assert.equal(byId['exp-2-current'].hygiene.compaction_count, 2);
+      assert.equal(byId['exp-2-current'].hygiene.compaction_warning, true);
+      assert.equal(byId['exp-4-unmeasured-sample'].hygiene.compaction_count, null);
     } finally {
       await app.close();
     }

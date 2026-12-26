@@ -199,6 +199,52 @@ export function formatCountOrUnmeasured(count) {
   return String(Math.trunc(count));
 }
 
+export const COMPACTION_WARNING_SUFFIX = '（注意：指示精度低下リスク）';
+
+/**
+ * 自動コンパクション回数の表示文言。
+ * null → 未計測 / 0 → 0回 / 1以上 → N回＋注意喚起。
+ * @param {unknown} count
+ * @returns {string}
+ */
+export function formatCompactionCount(count) {
+  if (!isMeasuredNumber(count)) return UNMEASURED_LABEL;
+  const n = Math.trunc(count);
+  if (n >= 1) return `${n}回${COMPACTION_WARNING_SUFFIX}`;
+  return `${n}回`;
+}
+
+/**
+ * compaction_count >= 1 のとき警告表示対象。
+ * @param {unknown} count
+ * @returns {boolean}
+ */
+export function needsCompactionWarning(count) {
+  return isMeasuredNumber(count) && count >= 1;
+}
+
+/**
+ * 棒が viewBox 内に収まるか（見切れ検知）。
+ * @param {{ width: number, height: number, bars: Array<{ x: number, y: number, width: number, height: number }>, groupCenters?: Array<{ x: number }> }} layout
+ * @returns {boolean}
+ */
+export function barsClipViewBox(layout) {
+  if (!layout || !Array.isArray(layout.bars)) return true;
+  const w = layout.width;
+  const h = layout.height;
+  for (const bar of layout.bars) {
+    if (bar.x < -0.01 || bar.y < -0.01) return true;
+    if (bar.x + bar.width > w + 0.01) return true;
+    if (bar.y + bar.height > h + 0.01) return true;
+  }
+  if (Array.isArray(layout.groupCenters)) {
+    for (const c of layout.groupCenters) {
+      if (c.x < 0 || c.x > w) return true;
+    }
+  }
+  return false;
+}
+
 /**
  * 棒グラフ用の Y 上限。計測値が無ければ fallback。
  * @param {unknown[]} values
