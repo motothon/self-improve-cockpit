@@ -7,7 +7,9 @@ export const EVENT_TYPES = [
   'mini_bench',
   'decision',
   'verification',
+  'condition_run',
 ];
+export const ACTIVATION_KINDS = ['role', 'skill'];
 export const OUTCOMES = ['prevented', 'false_positive', 'missed', 'rework'];
 export const ROLES = ['implementer', 'reviewer', 'verifier'];
 export const DECISION_ACTIONS = ['promote', 'prune', 'tier1_graduate', 'defer'];
@@ -73,6 +75,10 @@ export const STRING_KEYS = new Set([
   'live_check',
   'realism',
   'trace_sample',
+  'condition_id',
+  'benchmark_id',
+  'preset',
+  'benchmark',
 ]);
 
 const ISO_8601 =
@@ -148,6 +154,175 @@ function checkRate(errors, event, key) {
   }
 }
 
+function isPlainObject(v) {
+  return v !== null && typeof v === 'object' && !Array.isArray(v);
+}
+
+function checkOptionalNonNegInt(errors, obj, key, prefix) {
+  const v = obj[key];
+  if (v === undefined || v === null) return;
+  if (!Number.isInteger(v) || v < 0) {
+    errors.push(`${prefix}.${key} は 0 以上の整数である必要があります（実際: ${JSON.stringify(v)}）`);
+  }
+}
+
+function checkOptionalNonNegNumber(errors, obj, key, prefix) {
+  const v = obj[key];
+  if (v === undefined || v === null) return;
+  if (!isNonNegativeNumber(v)) {
+    errors.push(`${prefix}.${key} は 0 以上の数値である必要があります（実際: ${JSON.stringify(v)}）`);
+  }
+}
+
+function checkOptionalRate01to100(errors, obj, key, prefix) {
+  const v = obj[key];
+  if (v === undefined || v === null) return;
+  if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 100) {
+    errors.push(`${prefix}.${key} は 0..100 の範囲である必要があります（実際: ${JSON.stringify(v)}）`);
+  }
+}
+
+function checkOptionalStringArray(errors, obj, key, prefix) {
+  const v = obj[key];
+  if (v === undefined || v === null) return;
+  if (!Array.isArray(v) || !v.every((item) => typeof item === 'string')) {
+    errors.push(`${prefix}.${key} は文字列配列である必要があります`);
+  }
+}
+
+function checkPassedTotalPair(errors, obj, passedKey, totalKey, prefix) {
+  checkOptionalNonNegInt(errors, obj, passedKey, prefix);
+  checkOptionalNonNegInt(errors, obj, totalKey, prefix);
+  const passed = obj[passedKey];
+  const total = obj[totalKey];
+  if (
+    typeof passed === 'number' &&
+    typeof total === 'number' &&
+    Number.isInteger(passed) &&
+    Number.isInteger(total) &&
+    passed >= 0 &&
+    total >= 0 &&
+    passed > total
+  ) {
+    errors.push(`${prefix}.${passedKey} は ${prefix}.${totalKey} 以下である必要があります（実際: ${passed} > ${total}）`);
+  }
+}
+
+function validateQualityAxis(errors, quality) {
+  if (quality === undefined || quality === null) return;
+  if (!isPlainObject(quality)) {
+    errors.push('quality はオブジェクトである必要があります');
+    return;
+  }
+  checkPassedTotalPair(errors, quality, 'f2p_passed', 'f2p_total', 'quality');
+  checkPassedTotalPair(errors, quality, 'p2p_passed', 'p2p_total', 'quality');
+  checkOptionalRate01to100(errors, quality, 'pass_rate', 'quality');
+  checkOptionalStringArray(errors, quality, 'failure_details', 'quality');
+  checkOptionalRate01to100(errors, quality, 'diff_branch_coverage', 'quality');
+  checkOptionalRate01to100(errors, quality, 'diff_mutation_score', 'quality');
+  if (
+    quality.independent_verification !== undefined &&
+    quality.independent_verification !== null &&
+    typeof quality.independent_verification !== 'boolean'
+  ) {
+    errors.push('quality.independent_verification は boolean である必要があります');
+  }
+  if (
+    quality.independent_verification_note !== undefined &&
+    quality.independent_verification_note !== null &&
+    typeof quality.independent_verification_note !== 'string'
+  ) {
+    errors.push('quality.independent_verification_note は文字列である必要があります');
+  }
+}
+
+function validateCostAxis(errors, cost) {
+  if (cost === undefined || cost === null) return;
+  if (!isPlainObject(cost)) {
+    errors.push('cost はオブジェクトである必要があります');
+    return;
+  }
+  checkOptionalNonNegNumber(errors, cost, 'duration_sec', 'cost');
+  checkOptionalNonNegNumber(errors, cost, 'tokens_total', 'cost');
+  checkOptionalNonNegNumber(errors, cost, 'cost_usd', 'cost');
+  checkOptionalNonNegInt(errors, cost, 'subagent_count', 'cost');
+}
+
+function validateHygieneAxis(errors, hygiene) {
+  if (hygiene === undefined || hygiene === null) return;
+  if (!isPlainObject(hygiene)) {
+    errors.push('hygiene はオブジェクトである必要があります');
+    return;
+  }
+  for (const key of [
+    'unwanted_files_count',
+    'changed_files_count',
+    'changed_lines_added',
+    'changed_lines_deleted',
+    'warning_count',
+  ]) {
+    checkOptionalNonNegInt(errors, hygiene, key, 'hygiene');
+  }
+  checkOptionalStringArray(errors, hygiene, 'unwanted_files', 'hygiene');
+  checkOptionalStringArray(errors, hygiene, 'warnings', 'hygiene');
+}
+
+function validateTreatmentAxis(errors, treatment) {
+  if (treatment === undefined || treatment === null) return;
+  if (!isPlainObject(treatment)) {
+    errors.push('treatment はオブジェクトである必要があります');
+    return;
+  }
+  const activations = treatment.activations;
+  if (activations === undefined || activations === null) return;
+  if (!Array.isArray(activations)) {
+    errors.push('treatment.activations は配列である必要があります');
+    return;
+  }
+  activations.forEach((item, idx) => {
+    const prefix = `treatment.activations[${idx}]`;
+    if (!isPlainObject(item)) {
+      errors.push(`${prefix} はオブジェクトである必要があります`);
+      return;
+    }
+    if (!isNonEmptyString(item.kind) || !ACTIVATION_KINDS.includes(item.kind)) {
+      errors.push(`${prefix}.kind は ${ACTIVATION_KINDS.join(' | ')} のいずれかである必要があります（実際: ${JSON.stringify(item.kind)}）`);
+    }
+    if (!isNonEmptyString(item.name)) {
+      errors.push(`${prefix}.name は空でない文字列である必要があります`);
+    }
+    if (!Number.isInteger(item.count) || item.count < 0) {
+      errors.push(`${prefix}.count は 0 以上の整数である必要があります（実際: ${JSON.stringify(item.count)}）`);
+    }
+    if (item.phases !== undefined && item.phases !== null) {
+      if (!Array.isArray(item.phases) || !item.phases.every((p) => typeof p === 'string')) {
+        errors.push(`${prefix}.phases は文字列配列である必要があります`);
+      }
+    }
+  });
+}
+
+function validateConditionRun(errors, event) {
+  requireString(errors, event, 'condition_id');
+  for (const key of ['benchmark_id', 'preset', 'benchmark']) {
+    if (event[key] !== undefined && event[key] !== null && typeof event[key] !== 'string') {
+      errors.push(`${key} は文字列である必要があります`);
+    }
+  }
+  if (event.is_baseline !== undefined && event.is_baseline !== null && typeof event.is_baseline !== 'boolean') {
+    errors.push('is_baseline は boolean である必要があります');
+  }
+  if (event.skills !== undefined && event.skills !== null) {
+    if (!Array.isArray(event.skills) || !event.skills.every((s) => typeof s === 'string')) {
+      errors.push('skills は文字列配列である必要があります');
+    }
+  }
+  validateQualityAxis(errors, event.quality);
+  validateCostAxis(errors, event.cost);
+  validateHygieneAxis(errors, event.hygiene);
+  validateTreatmentAxis(errors, event.treatment);
+}
+
 function validateByType(errors, event) {
   switch (event.event_type) {
     case 'outcome': {
@@ -220,6 +395,10 @@ function validateByType(errors, event) {
       if (event.char_delta !== undefined && !(typeof event.char_delta === 'number' && Number.isFinite(event.char_delta))) {
         errors.push('char_delta は数値である必要があります');
       }
+      break;
+    }
+    case 'condition_run': {
+      validateConditionRun(errors, event);
       break;
     }
     default:
