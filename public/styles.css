@@ -681,6 +681,16 @@ table.data tr[data-role] {
   background: #8a5a00;
 }
 
+.swatch.cmp-3 {
+  background: #6b4c7a;
+}
+
+.badge.compaction-warning {
+  max-width: 100%;
+  white-space: normal;
+  line-height: 1.35;
+}
+
 .comparison-table-wrap {
   margin-top: 0.35rem;
 }

@@ -55,11 +55,18 @@ node scripts/log-run.mjs \
   --quality '{"f2p_passed":3,"f2p_total":4,"p2p_passed":18,"p2p_total":20,"diff_branch_coverage":70,"diff_mutation_score":null,"independent_verification":false}' \
   --cost '{"duration_sec":150,"tokens_total":50000,"subagent_count":0}' \
   --hygiene '{"unwanted_files":[],"changed_files_count":3,"warning_count":0}' \
+  --compaction-count 0 \
   --treatment '{"activations":[{"kind":"role","name":"reviewer","count":0,"phases":[]}]}' \
   --runs-dir demo-data/repos/bench-parser/runs
 ```
 
+`--compaction-count <整数>` は `hygiene.compaction_count` に出力します（未指定時はフィールド自体を出さず、0 埋めしません）。`1` 以上は条件比較 UI で自動コンパクション警告になります。
+
 実ファイルモードでリロードすると、`条件比較` タブの `condition_comparison.groups` に反映されます。未計測フィールドは 0 埋めせず `null`（UI は「未計測」）のまま扱います。
+
+### `hygiene.compaction_count`
+
+`condition_run` の任意フィールドです。自動コンパクション回数を表し、省略または `null` は未計測、値がある場合は `0` 以上の整数のみ許可します。集計は `hygiene.compaction_count ?? compaction_count ?? null` で読み、`>= 1` のとき `hygiene.compaction_warning=true` と UI 警告を出します。
 
 ## 構成
 

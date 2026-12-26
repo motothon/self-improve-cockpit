@@ -31,7 +31,9 @@ import {
   COMPARISON_CHART_PADDING,
   baselineBadgeText,
   baselineRatioLabelPosition,
+  formatCompactionCount,
   formatCountOrUnmeasured,
+  needsCompactionWarning,
   formatDuration,
   formatPassedTotal,
   formatPercentOrUnmeasured,
@@ -47,7 +49,9 @@ import {
   truncateAxisLabel,
   trustLabelText,
   trustTone,
+  legendSwatchStyle,
   unmeasuredBarMarker,
+  unmeasuredMarkLine,
   verdictLabel,
   verdictTone,
   yAxisTitlePosition,
@@ -1171,7 +1175,7 @@ function renderBenchmarks(benchmarks) {
 
 /* ---------- Tab: 条件比較 ---------- */
 
-const CMP_SERIES_COLORS = ['#0b6e4f', '#3a6280', '#8a5a00'];
+const CMP_SERIES_COLORS = ['#0b6e4f', '#3a6280', '#8a5a00', '#6b4c7a'];
 
 function resolveComparisonGroup(groups) {
   const list = Array.isArray(groups) ? groups : [];
@@ -1321,6 +1325,7 @@ function renderComparisonCharts(conditions) {
   const hygieneValues = conditions.flatMap((c) => [
     c.hygiene?.unwanted_files_count,
     c.hygiene?.warning_count,
+    c.hygiene?.compaction_count,
     c.treatment?.unfired_count,
   ]);
   const hygieneYMax = yMaxForValues(hygieneValues, { fallback: 1 });
@@ -1334,13 +1339,15 @@ function renderComparisonCharts(conditions) {
       series: [
         { key: 'unwanted', label: '不要ファイル混入数', color: CMP_SERIES_COLORS[0] },
         { key: 'warnings', label: '警告数', color: CMP_SERIES_COLORS[1] },
-        { key: 'unfired', label: '未発火スキル/役数', color: CMP_SERIES_COLORS[2] },
+        { key: 'compaction', label: '自動コンパクション', color: CMP_SERIES_COLORS[2] },
+        { key: 'unfired', label: '未発火スキル/役数', color: CMP_SERIES_COLORS[3] },
       ],
       groups: conditions.map((c) => ({
         id: c.condition_id ?? '',
         values: [
           c.hygiene?.unwanted_files_count,
           c.hygiene?.warning_count,
+          c.hygiene?.compaction_count,
           c.treatment?.unfired_count,
         ],
       })),
@@ -1375,9 +1382,9 @@ function renderGroupedBarPanel({
   const marker = unmeasuredBarMarker();
   const maxChars = maxCharsForGroupWidth(layout.groupWidth, { fontSize: 8 });
 
-  const legendChildren = series.map((s, i) =>
+  const legendChildren = series.map((s) =>
     h('span', {}, [
-      h('i', { className: `swatch cmp-${i}` }),
+      h('i', { className: 'swatch', style: legendSwatchStyle(s.color) }),
       text(s.label),
     ]),
   );
@@ -1504,13 +1511,15 @@ function renderGroupedBarPanel({
         'stroke-width': '1.25',
         opacity: '0.85',
       });
-      const mark = svgEl('text', {
-        x: String(bar.labelX),
-        y: String(bar.labelY + 3),
-        'text-anchor': 'middle',
-        fill: '#4a5a67',
-        'font-size': '10',
-        textContent: marker.mark,
+      // フォント幅に依存しない短線。破線枠の左右内側に必ず収める。
+      const geom = unmeasuredMarkLine(bar);
+      const mark = svgEl('line', {
+        x1: String(geom.x1),
+        x2: String(geom.x2),
+        y1: String(geom.y),
+        y2: String(geom.y),
+        stroke: '#4a5a67',
+        'stroke-width': '1.5',
       });
       svg.appendChild(labeledGroup(marker.title, rect, mark));
       continue;
@@ -1696,6 +1705,19 @@ function renderHygieneCell(condition) {
     details.appendChild(stringList(hy.warnings));
     wrap.appendChild(details);
   }
+
+  const compactionCount = hy.compaction_count;
+  const compactionWarn =
+    hy.compaction_warning === true || needsCompactionWarning(compactionCount);
+  wrap.appendChild(
+    h('div', { className: 'cmp-metric' }, [
+      h('span', { className: 'cmp-metric-label', textContent: '自動コンパクション回数' }),
+      h('span', {
+        className: compactionWarn ? 'badge warning compaction-warning' : 'cmp-metric-value',
+        textContent: formatCompactionCount(compactionCount),
+      }),
+    ]),
+  );
   return wrap;
 }
 

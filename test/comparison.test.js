@@ -386,6 +386,133 @@ describe('スキーマ検証異常系（condition_run）', () => {
       [],
     );
   });
+
+  test('compaction_count は省略/null/0 以上整数を受理し、負数・小数・文字列・真偽値を拒否', () => {
+    assert.deepEqual(validateEvent(baseCondition({})), []);
+    assert.deepEqual(validateEvent(baseCondition({ hygiene: { compaction_count: null } })), []);
+    assert.deepEqual(validateEvent(baseCondition({ hygiene: { compaction_count: 0 } })), []);
+    assert.deepEqual(validateEvent(baseCondition({ hygiene: { compaction_count: 1 } })), []);
+    assert.deepEqual(validateEvent(baseCondition({ hygiene: { compaction_count: 2 } })), []);
+    assert.deepEqual(validateEvent(baseCondition({ compaction_count: 0 })), []);
+    assert.deepEqual(validateEvent(baseCondition({ compaction_count: null })), []);
+
+    for (const bad of [-1, 1.5, '2', true, false]) {
+      assert.ok(
+        validateEvent(baseCondition({ hygiene: { compaction_count: bad } })).length > 0,
+        `hygiene bad=${JSON.stringify(bad)}`,
+      );
+      assert.ok(
+        validateEvent(baseCondition({ compaction_count: bad })).length > 0,
+        `top-level bad=${JSON.stringify(bad)}`,
+      );
+    }
+  });
+});
+
+describe('compaction_count 集計・差分・verdict', () => {
+  test('未指定/null/0/1/2・top-level fallback・warning・delta・verdict', () => {
+    const group = buildConditionComparison([
+      baseCondition({
+        condition_id: 'exp-1-base',
+        is_baseline: true,
+        hygiene: { compaction_count: 0, unwanted_files_count: 0, warning_count: 0 },
+        quality: { pass_rate: 80, diff_branch_coverage: 70, diff_mutation_score: 70 },
+      }),
+      baseCondition({
+        ts: '2026-12-20T10:00:00.000Z',
+        condition_id: 'exp-2-current',
+        hygiene: { compaction_count: 2, unwanted_files_count: 0, warning_count: 0 },
+        quality: { pass_rate: 80, diff_branch_coverage: 70, diff_mutation_score: 70 },
+      }),
+      baseCondition({
+        ts: '2026-12-20T11:00:00.000Z',
+        condition_id: 'exp-3-architect',
+        hygiene: { compaction_count: 0, unwanted_files_count: 0, warning_count: 0 },
+        quality: { pass_rate: 80, diff_branch_coverage: 70, diff_mutation_score: 70 },
+      }),
+      baseCondition({
+        ts: '2026-12-20T12:00:00.000Z',
+        condition_id: 'exp-4-unmeasured-sample',
+        hygiene: { unwanted_files_count: 0, warning_count: 0 },
+        quality: { pass_rate: 80, diff_branch_coverage: 70, diff_mutation_score: 70 },
+      }),
+      baseCondition({
+        ts: '2026-12-20T13:00:00.000Z',
+        condition_id: 'exp-5-toplevel',
+        compaction_count: 1,
+        hygiene: { unwanted_files_count: 0, warning_count: 0 },
+        quality: { pass_rate: 80, diff_branch_coverage: 70, diff_mutation_score: 70 },
+      }),
+    ]).groups[0];
+
+    const byId = Object.fromEntries(group.conditions.map((c) => [c.condition_id, c]));
+    assert.equal(byId['exp-1-base'].hygiene.compaction_count, 0);
+    assert.equal(byId['exp-1-base'].hygiene.compaction_warning, false);
+    assert.equal(byId['exp-2-current'].hygiene.compaction_count, 2);
+    assert.equal(byId['exp-2-current'].hygiene.compaction_warning, true);
+    assert.equal(byId['exp-3-architect'].hygiene.compaction_count, 0);
+    assert.equal(byId['exp-3-architect'].hygiene.compaction_warning, false);
+    assert.equal(byId['exp-4-unmeasured-sample'].hygiene.compaction_count, null);
+    assert.equal(byId['exp-4-unmeasured-sample'].hygiene.compaction_warning, false);
+    assert.equal(byId['exp-5-toplevel'].hygiene.compaction_count, 1);
+    assert.equal(byId['exp-5-toplevel'].hygiene.compaction_warning, true);
+
+    assert.equal(byId['exp-2-current'].diff_vs_base.compaction_delta, 2);
+    assert.equal(byId['exp-2-current'].diff_vs_base.verdict, 'regressed');
+    assert.ok(
+      byId['exp-2-current'].diff_vs_base.summary_points.some((p) =>
+        /自動コンパクション/.test(p),
+      ),
+    );
+
+    assert.equal(byId['exp-3-architect'].diff_vs_base.compaction_delta, 0);
+    assert.equal(byId['exp-4-unmeasured-sample'].diff_vs_base.compaction_delta, null);
+
+    const improved = buildConditionComparison([
+      baseCondition({
+        condition_id: 'exp-1-base',
+        is_baseline: true,
+        hygiene: { compaction_count: 2, unwanted_files_count: 0, warning_count: 0 },
+        quality: { pass_rate: 80, diff_branch_coverage: 70, diff_mutation_score: 70 },
+      }),
+      baseCondition({
+        ts: '2026-12-20T10:00:00.000Z',
+        condition_id: 'exp-2-current',
+        hygiene: { compaction_count: 0, unwanted_files_count: 0, warning_count: 0 },
+        quality: { pass_rate: 80, diff_branch_coverage: 70, diff_mutation_score: 70 },
+      }),
+    ]).groups[0].conditions[1];
+    assert.equal(improved.diff_vs_base.compaction_delta, -2);
+    assert.equal(improved.diff_vs_base.verdict, 'improved');
+
+    const nullHygiene = buildConditionComparison([
+      baseCondition({
+        condition_id: 'exp-1-base',
+        is_baseline: true,
+        hygiene: { compaction_count: null },
+      }),
+      baseCondition({
+        ts: '2026-12-20T10:00:00.000Z',
+        condition_id: 'exp-2-current',
+        hygiene: { compaction_count: null },
+      }),
+    ]).groups[0];
+    assert.equal(nullHygiene.conditions[0].hygiene.compaction_count, null);
+    assert.equal(nullHygiene.conditions[1].diff_vs_base.compaction_delta, null);
+  });
+
+  test('hygiene.compaction_count がトップレベルより優先される', () => {
+    const row = buildConditionComparison([
+      baseCondition({
+        condition_id: 'exp-1-base',
+        is_baseline: true,
+        compaction_count: 9,
+        hygiene: { compaction_count: 1 },
+      }),
+    ]).groups[0].conditions[0];
+    assert.equal(row.hygiene.compaction_count, 1);
+    assert.equal(row.hygiene.compaction_warning, true);
+  });
 });
 
 describe('buildDashboardData / demo / CLI 統合', () => {
@@ -419,6 +546,12 @@ describe('buildDashboardData / demo / CLI 統合', () => {
     assert.equal(byId['exp-4-unmeasured-sample'].quality.diff_branch_coverage, null);
     assert.equal(byId['exp-4-unmeasured-sample'].quality.diff_mutation_score, null);
     assert.equal(byId['exp-4-unmeasured-sample'].cost.tokens_total, null);
+    assert.equal(byId['exp-1-base'].hygiene.compaction_count, 0);
+    assert.equal(byId['exp-2-current'].hygiene.compaction_count, 2);
+    assert.equal(byId['exp-2-current'].hygiene.compaction_warning, true);
+    assert.equal(byId['exp-3-architect'].hygiene.compaction_count, 0);
+    assert.equal(byId['exp-4-unmeasured-sample'].hygiene.compaction_count, null);
+    assert.equal(byId['exp-4-unmeasured-sample'].hygiene.compaction_warning, false);
   });
 
   test('scripts/log-run で condition_run を追記し parseJsonlFile が警告 0 件', () => {
@@ -478,6 +611,8 @@ describe('buildDashboardData / demo / CLI 統合', () => {
         '{"f2p_passed":2,"f2p_total":2,"diff_branch_coverage":80,"diff_mutation_score":80,"independent_verification":true}',
         '--cost',
         '{"duration_sec":40,"tokens_total":1200}',
+        '--compaction-count',
+        '2',
         '--treatment',
         '{"activations":[{"kind":"skill","name":"boundary-check","count":0}]}',
       ],
@@ -491,6 +626,113 @@ describe('buildDashboardData / demo / CLI 統合', () => {
     assert.equal(parsed.records[0].condition_id, 'exp-cli-flags');
     assert.equal(parsed.records[0].is_baseline, true);
     assert.deepEqual(parsed.records[0].quality.f2p_passed, 2);
+    assert.equal(parsed.records[0].hygiene.compaction_count, 2);
+    assert.equal(parsed.records[0].compaction_count, undefined);
+  });
+
+  test('非オブジェクト hygiene ＋ compaction_count は拒否され書き込まない', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sic-cmp-bad-hygiene-'));
+    assert.throws(
+      () =>
+        runLogCommand(
+          [
+            '--runs-dir',
+            join(dir, 'runs'),
+            '--ts',
+            '2026-12-21T11:00:00.000Z',
+            '--project-id',
+            'bench-parser',
+            '--wave-id',
+            'wave-cli-bad-hygiene',
+            '--category',
+            'bench',
+            '--domain-tag',
+            'parser',
+            '--model-version',
+            'model-a-1.1',
+            '--rubric-version',
+            'v1.0',
+            '--blame',
+            'agent',
+            '--event-type',
+            'condition_run',
+            '--condition-id',
+            'exp-cli-bad-hygiene',
+            '--hygiene',
+            '[]',
+            '--compaction-count',
+            '0',
+          ],
+          { cwd: dir },
+        ),
+      (err) => {
+        assert.match(String(err.message), /hygiene/);
+        return true;
+      },
+    );
+    assert.throws(
+      () =>
+        runLogCommand(
+          [
+            '--json',
+            JSON.stringify(
+              baseCondition({
+                ts: '2026-12-21T11:05:00.000Z',
+                wave_id: 'wave-cli-bad-hygiene-str',
+                condition_id: 'exp-cli-bad-hygiene-str',
+                hygiene: 'invalid',
+                compaction_count: 0,
+              }),
+            ),
+            '--runs-dir',
+            join(dir, 'runs'),
+          ],
+          { cwd: dir },
+        ),
+      (err) => {
+        assert.match(String(err.message), /hygiene/);
+        return true;
+      },
+    );
+  });
+
+  test('scripts/log-run は --compaction-count 未指定時に 0 埋めしない', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sic-cmp-no-comp-'));
+    const result = runLogCommand(
+      [
+        '--runs-dir',
+        join(dir, 'runs'),
+        '--ts',
+        '2026-12-21T10:00:00.000Z',
+        '--project-id',
+        'bench-parser',
+        '--wave-id',
+        'wave-cli-nocomp',
+        '--category',
+        'bench',
+        '--domain-tag',
+        'parser',
+        '--model-version',
+        'model-a-1.1',
+        '--rubric-version',
+        'v1.0',
+        '--blame',
+        'agent',
+        '--event-type',
+        'condition_run',
+        '--condition-id',
+        'exp-cli-nocomp',
+        '--quality',
+        '{"f2p_passed":1,"f2p_total":1}',
+      ],
+      { cwd: dir },
+    );
+    assert.match(result.lines[0], /追記/);
+    const path = join(dir, 'runs', '2026-12-21_bench-parser_wave-cli-nocomp.jsonl');
+    const parsed = parseJsonlFile(path);
+    assert.equal(parsed.warnings.length, 0);
+    assert.equal(parsed.records[0].hygiene?.compaction_count, undefined);
+    assert.equal(parsed.records[0].compaction_count, undefined);
   });
 
   test('GET /api/dashboard?mode=demo が condition_comparison.groups を返す', async () => {
