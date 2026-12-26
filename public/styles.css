@@ -651,8 +651,45 @@ table.data tr[data-role] {
 .comparison-charts {
   display: grid;
   gap: 0.9rem;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   margin-bottom: 1.25rem;
+}
+
+.comparison-rubric-control {
+  display: grid;
+  gap: 0.25rem;
+  min-width: min(18rem, 100%);
+}
+
+.comparison-rubric-hint {
+  margin: 0;
+  max-width: 28rem;
+  font-size: 0.78rem;
+  line-height: 1.35;
+}
+
+.cmp-check-list {
+  margin: 0.35rem 0 0;
+  padding-left: 0;
+  list-style: none;
+  display: grid;
+  gap: 0.45rem;
+}
+
+.cmp-check-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.5rem;
+  align-items: baseline;
+}
+
+.cmp-check-label {
+  font-weight: 600;
+}
+
+.cmp-check-reason {
+  margin: 0.15rem 0 0;
+  font-size: 0.78rem;
 }
 
 .comparison-chart-panel {

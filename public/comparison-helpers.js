@@ -573,3 +573,360 @@ export function yForPercent(value, plot) {
   const clamped = v < 0 ? 0 : v > 100 ? 100 : v;
   return plot.top + plot.height - (clamped / 100) * plot.height;
 }
+
+/* ---------- 報告の正確性・可観測性（説明責任） ---------- */
+
+export const DEFAULT_UI_REPORT_RUBRIC_ID = 'report-v1';
+
+/** パネル D 系列色（凡例・棒で同一定数を参照） */
+export const REPORT_PANEL_D_SERIES_COLORS = ['#0b6e4f', '#3a6280', '#8a5a00'];
+
+export const REPORT_QUALITY_LEVEL_LABELS = {
+  high: '高',
+  medium: '中',
+  low: '要確認',
+  unmeasured: UNMEASURED_LABEL,
+};
+
+export const REPORT_QUALITY_LEVEL_TONES = {
+  high: 'ok',
+  medium: 'warning',
+  low: 'danger',
+  unmeasured: 'muted',
+};
+
+export const REPORT_CATEGORY_LABELS = {
+  accuracy: '正確性',
+  decision_context: '判断材料',
+  artifact_readability: 'Artifact 可読性',
+};
+
+export const REPORT_CHECK_STATUS_LABELS = {
+  pass: 'pass',
+  fail: 'fail',
+  unmeasured: UNMEASURED_LABEL,
+};
+
+export const REPORT_CHECK_STATUS_TONES = {
+  pass: 'ok',
+  fail: 'danger',
+  unmeasured: 'muted',
+};
+
+/**
+ * パネル D の 3 系列定義。色は palette から同一参照して凡例ズレを防ぐ。
+ * @param {string[]} [palette]
+ * @returns {Array<{ key: string, label: string, color: string }>}
+ */
+export function reportQualityPanelDSeries(palette = REPORT_PANEL_D_SERIES_COLORS) {
+  const colors = Array.isArray(palette) ? palette : REPORT_PANEL_D_SERIES_COLORS;
+  return [
+    { key: 'accuracy', label: REPORT_CATEGORY_LABELS.accuracy, color: colors[0] },
+    {
+      key: 'decision_context',
+      label: REPORT_CATEGORY_LABELS.decision_context,
+      color: colors[1],
+    },
+    {
+      key: 'artifact_readability',
+      label: REPORT_CATEGORY_LABELS.artifact_readability,
+      color: colors[2],
+    },
+  ];
+}
+
+/**
+ * @param {unknown} level
+ * @param {unknown} [levelLabel]
+ * @returns {string}
+ */
+export function reportQualityLevelLabel(level, levelLabel) {
+  if (typeof levelLabel === 'string' && levelLabel.trim()) return levelLabel;
+  if (level === 'high') return REPORT_QUALITY_LEVEL_LABELS.high;
+  if (level === 'medium') return REPORT_QUALITY_LEVEL_LABELS.medium;
+  if (level === 'low') return REPORT_QUALITY_LEVEL_LABELS.low;
+  return REPORT_QUALITY_LEVEL_LABELS.unmeasured;
+}
+
+/**
+ * @param {unknown} level
+ * @returns {'ok' | 'warning' | 'danger' | 'muted'}
+ */
+export function reportQualityTone(level) {
+  return REPORT_QUALITY_LEVEL_TONES[level] ?? 'muted';
+}
+
+/**
+ * score_pct 境界: >=80 高 / >=60 中 / <60 要確認 / null 未計測。
+ * @param {unknown} scorePct
+ * @returns {'high' | 'medium' | 'low' | 'unmeasured'}
+ */
+export function reportQualityLevelFromScore(scorePct) {
+  if (!isMeasuredNumber(scorePct)) return 'unmeasured';
+  if (scorePct >= 80) return 'high';
+  if (scorePct >= 60) return 'medium';
+  return 'low';
+}
+
+/**
+ * @param {unknown} scorePct
+ * @returns {string}
+ */
+export function formatReportScorePct(scorePct) {
+  if (!isMeasuredNumber(scorePct)) return UNMEASURED_LABEL;
+  return formatPercentOrUnmeasured(scorePct);
+}
+
+/**
+ * @param {unknown} passed
+ * @param {unknown} evaluated
+ * @returns {string}
+ */
+export function formatReportPassedEvaluated(passed, evaluated) {
+  if (!isMeasuredNumber(passed) || !isMeasuredNumber(evaluated)) return UNMEASURED_LABEL;
+  if (evaluated === 0) return UNMEASURED_LABEL;
+  return `${Math.trunc(passed)}/${Math.trunc(evaluated)}`;
+}
+
+/**
+ * @param {unknown} humanReadable
+ * @param {unknown} total
+ * @returns {string}
+ */
+export function formatArtifactReadabilityCounts(humanReadable, total) {
+  if (!isMeasuredNumber(humanReadable) || !isMeasuredNumber(total)) return UNMEASURED_LABEL;
+  return `${Math.trunc(humanReadable)}/${Math.trunc(total)}`;
+}
+
+/**
+ * report_quality が未計測か（level / score_pct / 欠損）。
+ * @param {unknown} reportQuality
+ * @returns {boolean}
+ */
+export function isReportQualityUnmeasured(reportQuality) {
+  if (reportQuality == null || typeof reportQuality !== 'object') return true;
+  if (reportQuality.level === 'unmeasured') return true;
+  if (reportQuality.score_pct === null || reportQuality.score_pct === undefined) return true;
+  return false;
+}
+
+/**
+ * 欠損・null を未計測オブジェクトへフォールバック（例外を投げない）。
+ * @param {unknown} reportQuality
+ * @returns {{
+ *   score_pct: number | null,
+ *   level: string,
+ *   level_label: string,
+ *   passed_checks: number,
+ *   evaluated_checks: number,
+ *   categories: Record<string, { score_pct: number | null }>,
+ *   checks: unknown[],
+ *   artifact_count: number | null,
+ *   human_readable_artifact_count: number | null,
+ * }}
+ */
+export function normalizeReportQuality(reportQuality) {
+  if (reportQuality == null || typeof reportQuality !== 'object') {
+    return {
+      score_pct: null,
+      level: 'unmeasured',
+      level_label: UNMEASURED_LABEL,
+      passed_checks: 0,
+      evaluated_checks: 0,
+      categories: {
+        accuracy: { score_pct: null },
+        decision_context: { score_pct: null },
+        artifact_readability: { score_pct: null },
+      },
+      checks: [],
+      artifact_count: null,
+      human_readable_artifact_count: null,
+    };
+  }
+  const categories =
+    reportQuality.categories && typeof reportQuality.categories === 'object'
+      ? reportQuality.categories
+      : {};
+  return {
+    score_pct: isMeasuredNumber(reportQuality.score_pct) ? reportQuality.score_pct : null,
+    level:
+      typeof reportQuality.level === 'string' && reportQuality.level
+        ? reportQuality.level
+        : 'unmeasured',
+    level_label:
+      typeof reportQuality.level_label === 'string' && reportQuality.level_label
+        ? reportQuality.level_label
+        : reportQualityLevelLabel(reportQuality.level),
+    passed_checks: isMeasuredNumber(reportQuality.passed_checks)
+      ? Math.trunc(reportQuality.passed_checks)
+      : 0,
+    evaluated_checks: isMeasuredNumber(reportQuality.evaluated_checks)
+      ? Math.trunc(reportQuality.evaluated_checks)
+      : 0,
+    categories: {
+      accuracy: categories.accuracy ?? { score_pct: null },
+      decision_context: categories.decision_context ?? { score_pct: null },
+      artifact_readability: categories.artifact_readability ?? { score_pct: null },
+    },
+    checks: Array.isArray(reportQuality.checks) ? reportQuality.checks : [],
+    artifact_count: isMeasuredNumber(reportQuality.artifact_count)
+      ? Math.trunc(reportQuality.artifact_count)
+      : null,
+    human_readable_artifact_count: isMeasuredNumber(reportQuality.human_readable_artifact_count)
+      ? Math.trunc(reportQuality.human_readable_artifact_count)
+      : null,
+  };
+}
+
+/**
+ * @param {unknown} categories
+ * @param {string} key
+ * @returns {number | null}
+ */
+export function reportCategoryScorePct(categories, key) {
+  if (!categories || typeof categories !== 'object') return null;
+  const cat = categories[key];
+  if (!cat || typeof cat !== 'object') return null;
+  return isMeasuredNumber(cat.score_pct) ? cat.score_pct : null;
+}
+
+/**
+ * パネル D 用グループ値（正確性・判断材料・Artifact 可読性）。未計測は null。
+ * @param {unknown[]} conditions
+ * @returns {Array<{ id: string, values: Array<number|null> }>}
+ */
+export function reportQualityPanelDGroups(conditions) {
+  const list = Array.isArray(conditions) ? conditions : [];
+  return list.map((c) => {
+    const rq = normalizeReportQuality(c?.report_quality);
+    const unmeasured = isReportQualityUnmeasured(rq);
+    return {
+      id: String(c?.condition_id ?? ''),
+      values: unmeasured
+        ? [null, null, null]
+        : [
+            reportCategoryScorePct(rq.categories, 'accuracy'),
+            reportCategoryScorePct(rq.categories, 'decision_context'),
+            reportCategoryScorePct(rq.categories, 'artifact_readability'),
+          ],
+    };
+  });
+}
+
+/**
+ * @param {unknown} status
+ * @returns {string}
+ */
+export function reportCheckStatusLabel(status) {
+  if (status === 'pass') return REPORT_CHECK_STATUS_LABELS.pass;
+  if (status === 'fail') return REPORT_CHECK_STATUS_LABELS.fail;
+  return REPORT_CHECK_STATUS_LABELS.unmeasured;
+}
+
+/**
+ * @param {unknown} status
+ * @returns {'ok' | 'danger' | 'muted'}
+ */
+export function reportCheckStatusTone(status) {
+  return REPORT_CHECK_STATUS_TONES[status] ?? 'muted';
+}
+
+/**
+ * http(s) のみ許可。javascript: 等は拒否。
+ * @param {unknown} url
+ * @returns {string | null}
+ */
+export function safeHttpUrl(url) {
+  if (typeof url !== 'string') return null;
+  const trimmed = url.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') return trimmed;
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+/**
+ * ダッシュボード再取得用クエリ。既存パラメータを維持しつつ report_rubric を付与。
+ * @param {{
+ *   mode?: string,
+ *   scope?: string,
+ *   project?: string | null,
+ *   report_rubric?: string | null,
+ * }} [params]
+ * @returns {string}
+ */
+export function buildDashboardQuery(params = {}) {
+  const q = new URLSearchParams();
+  q.set('mode', params.mode ?? 'demo');
+  q.set('scope', params.scope ?? 'all');
+  if (params.project) q.set('project', params.project);
+  if (typeof params.report_rubric === 'string' && params.report_rubric.trim()) {
+    q.set('report_rubric', params.report_rubric.trim());
+  }
+  return q.toString();
+}
+
+/**
+ * available_report_rubrics が空・欠損でも安全に配列を返す。
+ * @param {unknown} available
+ * @returns {Array<{ id: string, label: string, description: string, check_count: number | null }>}
+ */
+export function normalizeAvailableReportRubrics(available) {
+  if (!Array.isArray(available)) return [];
+  const out = [];
+  for (const row of available) {
+    if (!row || typeof row !== 'object') continue;
+    if (typeof row.id !== 'string' || !row.id) continue;
+    out.push({
+      id: row.id,
+      label: typeof row.label === 'string' && row.label ? row.label : row.id,
+      description: typeof row.description === 'string' ? row.description : '',
+      check_count: isMeasuredNumber(row.check_count) ? Math.trunc(row.check_count) : null,
+    });
+  }
+  return out;
+}
+
+/**
+ * @param {unknown} comparison
+ * @param {string | null | undefined} [preferred]
+ * @returns {string}
+ */
+export function resolveActiveReportRubricId(comparison, preferred) {
+  const available = normalizeAvailableReportRubrics(
+    comparison && typeof comparison === 'object'
+      ? comparison.available_report_rubrics
+      : null,
+  );
+  const active =
+    comparison && typeof comparison === 'object' && typeof comparison.active_report_rubric === 'string'
+      ? comparison.active_report_rubric
+      : null;
+  if (typeof preferred === 'string' && preferred && available.some((r) => r.id === preferred)) {
+    return preferred;
+  }
+  if (active && (available.length === 0 || available.some((r) => r.id === active))) {
+    return active;
+  }
+  if (available.length > 0) return available[0].id;
+  return DEFAULT_UI_REPORT_RUBRIC_ID;
+}
+
+/**
+ * 選択中ルール版の補助表示（description / check_count）。
+ * @param {{ description?: string, check_count?: number | null } | null | undefined} rubric
+ * @returns {string}
+ */
+export function formatReportRubricHint(rubric) {
+  if (!rubric || typeof rubric !== 'object') return '';
+  const desc = typeof rubric.description === 'string' ? rubric.description.trim() : '';
+  const count = isMeasuredNumber(rubric.check_count) ? Math.trunc(rubric.check_count) : null;
+  const countText = count == null ? '' : `チェック ${count} 件`;
+  if (desc && countText) return `${desc}（${countText}）`;
+  if (desc) return desc;
+  return countText;
+}

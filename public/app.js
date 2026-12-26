@@ -29,8 +29,11 @@ import {
 import {
   UNMEASURED_LABEL,
   COMPARISON_CHART_PADDING,
+  REPORT_CATEGORY_LABELS,
+  REPORT_PANEL_D_SERIES_COLORS,
   baselineBadgeText,
   baselineRatioLabelPosition,
+  formatArtifactReadabilityCounts,
   formatCompactionCount,
   formatCountOrUnmeasured,
   needsCompactionWarning,
@@ -38,14 +41,28 @@ import {
   formatPassedTotal,
   formatPercentOrUnmeasured,
   formatRatioOrUnmeasured,
+  formatReportPassedEvaluated,
+  formatReportRubricHint,
+  formatReportScorePct,
   formatTokens,
   historyAxisLabel,
   independentVerificationLabel,
+  isReportQualityUnmeasured,
   layoutGroupedBars,
   linearTickValues,
   maxCharsForGroupWidth,
   needsPassRateTrustCaution,
+  normalizeAvailableReportRubrics,
+  normalizeReportQuality,
   percentTickValues,
+  reportCategoryScorePct,
+  reportCheckStatusLabel,
+  reportCheckStatusTone,
+  reportQualityLevelLabel,
+  reportQualityPanelDGroups,
+  reportQualityPanelDSeries,
+  reportQualityTone,
+  resolveActiveReportRubricId,
   truncateAxisLabel,
   trustLabelText,
   trustTone,
@@ -70,6 +87,8 @@ const state = {
   selectedRole: 'implementer',
   selectedWaveIndex: null,
   selectedBenchmarkId: null,
+  /** @type {string | null} 報告評価ルール版（再実験なし再評価） */
+  reportRubric: null,
   inventoryFilter: 'all',
   preview: null,
   previewError: null,
@@ -218,8 +237,14 @@ async function reloadDashboard({ preserveBanner = false } = {}) {
           mode: state.mode,
           scope: 'all',
           project: els.projectSelect.value || state.project || null,
+          report_rubric: state.reportRubric,
         }
-      : { mode: state.mode, scope: els.scopeSelect.value, project: null };
+      : {
+          mode: state.mode,
+          scope: els.scopeSelect.value,
+          project: null,
+          report_rubric: state.reportRubric,
+        };
 
   state.mode = params.mode;
   state.scope = els.scopeSelect.value;
@@ -249,6 +274,7 @@ async function reloadDashboard({ preserveBanner = false } = {}) {
   }
 
   state.dashboard = data;
+  state.reportRubric = resolveActiveReportRubricId(data.condition_comparison, state.reportRubric);
   state.preview = null;
   state.previewError = null;
   state.applyError = null;
@@ -1185,10 +1211,67 @@ function resolveComparisonGroup(groups) {
   return found ?? list[0];
 }
 
+function renderReportRubricSelector(comparison) {
+  const available = normalizeAvailableReportRubrics(comparison?.available_report_rubrics);
+  const activeId = resolveActiveReportRubricId(comparison, state.reportRubric);
+  const wrap = h('div', { className: 'comparison-rubric-control' });
+
+  if (available.length === 0) {
+    wrap.appendChild(
+      h('div', {
+        className: 'muted',
+        textContent: '報告評価ルール版: 未計測（利用可能な版がありません）',
+      }),
+    );
+    return wrap;
+  }
+
+  const select = h('select', {
+    id: 'report-rubric-select',
+    'aria-label': '報告評価ルール版',
+  });
+  for (const rubric of available) {
+    select.appendChild(
+      h('option', {
+        value: rubric.id,
+        textContent: rubric.label,
+        selected: rubric.id === activeId,
+      }),
+    );
+  }
+  select.addEventListener('change', () => {
+    const next = select.value || null;
+    if (next === state.reportRubric) return;
+    state.reportRubric = next;
+    reloadDashboard();
+  });
+
+  const selected = available.find((r) => r.id === activeId) ?? available[0];
+  const hint = formatReportRubricHint(selected);
+
+  wrap.appendChild(
+    h('label', { className: 'control' }, [
+      h('span', { className: 'control-label', textContent: '報告評価ルール版' }),
+      select,
+    ]),
+  );
+  if (hint) {
+    wrap.appendChild(
+      h('p', {
+        className: 'muted comparison-rubric-hint',
+        id: 'report-rubric-hint',
+        textContent: hint,
+      }),
+    );
+  }
+  return wrap;
+}
+
 function renderComparison(root, data) {
   clear(root);
   const comparison = data.condition_comparison ?? {};
   const groups = Array.isArray(comparison.groups) ? comparison.groups : [];
+  state.reportRubric = resolveActiveReportRubricId(comparison, state.reportRubric);
 
   root.appendChild(
     h('section', { className: 'section' }, [
@@ -1196,7 +1279,7 @@ function renderComparison(root, data) {
       h('p', {
         className: 'section-note',
         textContent:
-          '同一題材の複数条件を 5 軸で横並び比較します。未計測は 0 埋めせず「未計測」と表示します。',
+          '同一題材の複数条件を 6 軸で横並び比較します。未計測は 0 埋めせず「未計測」と表示します。報告評価ルール版を切り替えると、再実験なしで報告品質が再評価されます。',
       }),
     ]),
   );
@@ -1209,6 +1292,7 @@ function renderComparison(root, data) {
           '条件比較データがありません。scripts/log-run.mjs で event_type=condition_run を追記すると、ここに表示されます。',
       }),
     );
+    root.appendChild(renderReportRubricSelector(comparison));
     return;
   }
 
@@ -1252,6 +1336,7 @@ function renderComparison(root, data) {
       textContent: `ベースライン: ${baselineBadgeText(group.baseline_condition_id)}`,
     }),
   );
+  toolbar.appendChild(renderReportRubricSelector(comparison));
   root.appendChild(toolbar);
 
   const conditions = Array.isArray(group.conditions) ? group.conditions : [];
@@ -1351,6 +1436,20 @@ function renderComparisonCharts(conditions) {
           c.treatment?.unfired_count,
         ],
       })),
+      showBaseline: false,
+    }),
+  );
+
+  const panelDSeries = reportQualityPanelDSeries(REPORT_PANEL_D_SERIES_COLORS);
+  grid.appendChild(
+    renderGroupedBarPanel({
+      title: '報告の正確性・可観測性',
+      yAxisLabel: '%',
+      tickFormatter: (v) => `${Math.round(v)}%`,
+      ticks: percentTickValues(),
+      yMax: yMaxPercent(),
+      series: panelDSeries,
+      groups: reportQualityPanelDGroups(conditions),
       showBaseline: false,
     }),
   );
@@ -1774,9 +1873,98 @@ function renderDiffCell(condition) {
   return wrap;
 }
 
+function renderReportCheckDetails(checks) {
+  const list = Array.isArray(checks) ? checks : [];
+  if (list.length === 0) {
+    return h('p', { className: 'muted', textContent: UNMEASURED_LABEL });
+  }
+  const details = h('details', { className: 'cmp-details cmp-report-checks' }, [
+    h('summary', { textContent: `チェック詳細（${list.length}）` }),
+  ]);
+  const ul = h('ul', { className: 'cmp-check-list' });
+  for (const check of list) {
+    const status = check?.status;
+    const li = h('li', { className: 'cmp-check-item' });
+    li.appendChild(
+      h('div', { className: 'cmp-check-head' }, [
+        h('span', {
+          className: `badge ${reportCheckStatusTone(status)}`,
+          textContent: reportCheckStatusLabel(status),
+        }),
+        h('span', {
+          className: 'cmp-check-label',
+          textContent: String(check?.label ?? check?.id ?? ''),
+        }),
+      ]),
+    );
+    if (typeof check?.reason === 'string' && check.reason.trim()) {
+      li.appendChild(
+        h('p', { className: 'muted cmp-check-reason', textContent: check.reason }),
+      );
+    }
+    ul.appendChild(li);
+  }
+  details.appendChild(ul);
+  return details;
+}
+
+function renderReportQualityCell(condition) {
+  const rq = normalizeReportQuality(condition?.report_quality);
+  const wrap = h('div', { className: 'cmp-axis-cell' });
+  const unmeasured = isReportQualityUnmeasured(rq);
+
+  wrap.appendChild(
+    h('div', { className: 'cmp-metric' }, [
+      h('span', { className: 'cmp-metric-label', textContent: '総合スコア' }),
+      h('span', { className: 'cmp-metric-value' }, [
+        text(formatReportScorePct(unmeasured ? null : rq.score_pct)),
+        text(' '),
+        h('span', {
+          className: `badge ${reportQualityTone(unmeasured ? 'unmeasured' : rq.level)}`,
+          textContent: reportQualityLevelLabel(
+            unmeasured ? 'unmeasured' : rq.level,
+            unmeasured ? UNMEASURED_LABEL : rq.level_label,
+          ),
+        }),
+      ]),
+    ]),
+  );
+
+  wrap.appendChild(
+    metricLine(
+      '通過 / 評価対象',
+      unmeasured
+        ? UNMEASURED_LABEL
+        : formatReportPassedEvaluated(rq.passed_checks, rq.evaluated_checks),
+    ),
+  );
+
+  for (const key of ['accuracy', 'decision_context', 'artifact_readability']) {
+    const score = unmeasured ? null : reportCategoryScorePct(rq.categories, key);
+    wrap.appendChild(
+      metricLine(REPORT_CATEGORY_LABELS[key] ?? key, formatReportScorePct(score)),
+    );
+  }
+
+  wrap.appendChild(
+    metricLine(
+      'Artifact 人間可読',
+      unmeasured
+        ? UNMEASURED_LABEL
+        : formatArtifactReadabilityCounts(
+            rq.human_readable_artifact_count,
+            rq.artifact_count,
+          ),
+    ),
+  );
+
+  wrap.appendChild(renderReportCheckDetails(unmeasured ? [] : rq.checks));
+  return wrap;
+}
+
 function renderComparisonTable(conditions) {
   const section = h('section', { className: 'section' }, [
-    h('h3', { className: 'section-title', textContent: '5軸横並び比較' }),
+    h('h3', { className: 'section-title', textContent: '6軸横並び比較' }),
   ]);
   const table = h('table', { className: 'data comparison-table' });
   const headRow = h('tr', {}, [h('th', { textContent: '軸' })]);
@@ -1796,6 +1984,11 @@ function renderComparisonTable(conditions) {
     { key: 'hygiene', label: '③成果物の衛生・事故', render: renderHygieneCell },
     { key: 'treatment', label: '④仕組みの実稼働（処置確認）', render: renderTreatmentCell },
     { key: 'diff', label: '⑤素モデルとの差分', render: renderDiffCell },
+    {
+      key: 'report',
+      label: '⑥報告の正確性・可観測性（説明責任）',
+      render: renderReportQualityCell,
+    },
   ];
 
   const tbody = h('tbody');

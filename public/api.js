@@ -48,13 +48,21 @@ export async function apiRequest(path, init = {}) {
 }
 
 /**
- * @param {{ mode?: string, scope?: string, project?: string | null }} params
+ * @param {{
+ *   mode?: string,
+ *   scope?: string,
+ *   project?: string | null,
+ *   report_rubric?: string | null,
+ * }} params
  */
 export function fetchDashboard(params = {}) {
   const q = new URLSearchParams();
   q.set('mode', params.mode ?? 'demo');
   q.set('scope', params.scope ?? 'all');
   if (params.project) q.set('project', params.project);
+  if (typeof params.report_rubric === 'string' && params.report_rubric.trim()) {
+    q.set('report_rubric', params.report_rubric.trim());
+  }
   return apiRequest(`/api/dashboard?${q.toString()}`);
 }
 

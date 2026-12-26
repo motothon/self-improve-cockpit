@@ -7,25 +7,45 @@ import {
   UNMEASURED_BAR_MARK,
   COMPARISON_CHART_PADDING,
   COMPACTION_WARNING_SUFFIX,
+  REPORT_PANEL_D_SERIES_COLORS,
+  REPORT_CATEGORY_LABELS,
   baselineBadgeText,
   baselineRatioLabelPosition,
   barsClipViewBox,
+  buildDashboardQuery,
+  formatArtifactReadabilityCounts,
   formatCompactionCount,
   formatCountOrUnmeasured,
   formatDuration,
   formatPassedTotal,
   formatPercentOrUnmeasured,
   formatRatioOrUnmeasured,
+  formatReportPassedEvaluated,
+  formatReportRubricHint,
+  formatReportScorePct,
   formatTokens,
   historyAxisLabel,
   independentVerificationLabel,
   isMeasuredNumber,
+  isReportQualityUnmeasured,
   layoutGroupedBars,
   linearTickValues,
   maxCharsForGroupWidth,
   needsCompactionWarning,
   needsPassRateTrustCaution,
+  normalizeAvailableReportRubrics,
+  normalizeReportQuality,
   percentTickValues,
+  reportCategoryScorePct,
+  reportCheckStatusLabel,
+  reportCheckStatusTone,
+  reportQualityLevelFromScore,
+  reportQualityLevelLabel,
+  reportQualityPanelDGroups,
+  reportQualityPanelDSeries,
+  reportQualityTone,
+  resolveActiveReportRubricId,
+  safeHttpUrl,
   truncateAxisLabel,
   trustLabelText,
   trustTone,
@@ -402,6 +422,329 @@ describe('comparison-helpers: XSS と履歴軸ラベル', () => {
   });
 });
 
+describe('comparison-helpers: 報告品質レベル境界と未計測', () => {
+  test('score_pct 境界 80 / 60 / 59.9 / null', () => {
+    assert.equal(reportQualityLevelFromScore(80), 'high');
+    assert.equal(reportQualityLevelFromScore(100), 'high');
+    assert.equal(reportQualityLevelFromScore(79.9), 'medium');
+    assert.equal(reportQualityLevelFromScore(60), 'medium');
+    assert.equal(reportQualityLevelFromScore(59.9), 'low');
+    assert.equal(reportQualityLevelFromScore(0), 'low');
+    assert.equal(reportQualityLevelFromScore(null), 'unmeasured');
+    assert.equal(reportQualityLevelFromScore(undefined), 'unmeasured');
+  });
+
+  test('レベルバッジ文言とトーン', () => {
+    assert.equal(reportQualityLevelLabel('high'), '高');
+    assert.equal(reportQualityLevelLabel('medium'), '中');
+    assert.equal(reportQualityLevelLabel('low'), '要確認');
+    assert.equal(reportQualityLevelLabel('unmeasured'), UNMEASURED_LABEL);
+    assert.equal(reportQualityLevelLabel('high', '高'), '高');
+    assert.equal(reportQualityTone('high'), 'ok');
+    assert.equal(reportQualityTone('medium'), 'warning');
+    assert.equal(reportQualityTone('low'), 'danger');
+    assert.equal(reportQualityTone('unmeasured'), 'muted');
+    assert.equal(reportQualityTone('unknown'), 'muted');
+  });
+
+  test('スコア・通過数・Artifact は未計測を 0% と誤認させない', () => {
+    assert.equal(formatReportScorePct(null), UNMEASURED_LABEL);
+    assert.equal(formatReportScorePct(100), '100%');
+    assert.equal(formatReportScorePct(55.6), '55.6%');
+    assert.equal(formatReportPassedEvaluated(9, 9), '9/9');
+    assert.equal(formatReportPassedEvaluated(5, 9), '5/9');
+    assert.equal(formatReportPassedEvaluated(0, 0), UNMEASURED_LABEL);
+    assert.equal(formatReportPassedEvaluated(null, 9), UNMEASURED_LABEL);
+    assert.equal(formatArtifactReadabilityCounts(2, 2), '2/2');
+    assert.equal(formatArtifactReadabilityCounts(null, 0), UNMEASURED_LABEL);
+  });
+
+  test('normalizeReportQuality / isReportQualityUnmeasured の欠損フォールバック', () => {
+    assert.equal(isReportQualityUnmeasured(null), true);
+    assert.equal(isReportQualityUnmeasured(undefined), true);
+    assert.equal(isReportQualityUnmeasured({ level: 'unmeasured', score_pct: null }), true);
+    assert.equal(isReportQualityUnmeasured({ level: 'high', score_pct: 100 }), false);
+    assert.equal(isReportQualityUnmeasured({ level: 'low', score_pct: null }), true);
+
+    const empty = normalizeReportQuality(null);
+    assert.equal(empty.score_pct, null);
+    assert.equal(empty.level, 'unmeasured');
+    assert.equal(empty.level_label, UNMEASURED_LABEL);
+    assert.deepEqual(empty.checks, []);
+    assert.equal(empty.categories.accuracy.score_pct, null);
+
+    const partial = normalizeReportQuality({ level: 'medium', score_pct: 70, checks: null });
+    assert.equal(partial.score_pct, 70);
+    assert.deepEqual(partial.checks, []);
+    assert.equal(reportCategoryScorePct(partial.categories, 'accuracy'), null);
+  });
+
+  test('チェック status ラベル', () => {
+    assert.equal(reportCheckStatusLabel('pass'), 'pass');
+    assert.equal(reportCheckStatusLabel('fail'), 'fail');
+    assert.equal(reportCheckStatusLabel('unmeasured'), UNMEASURED_LABEL);
+    assert.equal(reportCheckStatusLabel('weird'), UNMEASURED_LABEL);
+    assert.equal(reportCheckStatusTone('pass'), 'ok');
+    assert.equal(reportCheckStatusTone('fail'), 'danger');
+    assert.equal(reportCheckStatusTone('unmeasured'), 'muted');
+  });
+});
+
+describe('comparison-helpers: ルール版クエリとセレクタ補助', () => {
+  test('buildDashboardQuery は既存パラメータを維持しつつ report_rubric を付与', () => {
+    assert.equal(
+      buildDashboardQuery({ mode: 'demo', scope: 'all' }),
+      'mode=demo&scope=all',
+    );
+    assert.equal(
+      buildDashboardQuery({
+        mode: 'live',
+        scope: 'work',
+        project: 'demo-web-app',
+        report_rubric: 'report-v1-strict',
+      }),
+      'mode=live&scope=work&project=demo-web-app&report_rubric=report-v1-strict',
+    );
+    assert.equal(
+      buildDashboardQuery({ mode: 'demo', scope: 'all', report_rubric: '  ' }),
+      'mode=demo&scope=all',
+    );
+  });
+
+  test('available_report_rubrics 空・欠損でも安全に解決', () => {
+    assert.deepEqual(normalizeAvailableReportRubrics(null), []);
+    assert.deepEqual(normalizeAvailableReportRubrics(undefined), []);
+    assert.deepEqual(normalizeAvailableReportRubrics([{ label: 'no-id' }]), []);
+    assert.equal(resolveActiveReportRubricId(null), 'report-v1');
+    assert.equal(resolveActiveReportRubricId({ available_report_rubrics: [] }), 'report-v1');
+    assert.equal(
+      resolveActiveReportRubricId({
+        active_report_rubric: 'report-v1-strict',
+        available_report_rubrics: [
+          { id: 'report-v1', label: 'v1', description: '標準', check_count: 9 },
+          { id: 'report-v1-strict', label: 'strict', description: '厳格', check_count: 9 },
+        ],
+      }),
+      'report-v1-strict',
+    );
+    assert.equal(
+      resolveActiveReportRubricId(
+        {
+          active_report_rubric: 'report-v1',
+          available_report_rubrics: [
+            { id: 'report-v1', label: 'v1', description: '標準', check_count: 9 },
+            { id: 'report-v1-strict', label: 'strict', description: '厳格', check_count: 9 },
+          ],
+        },
+        'report-v1-strict',
+      ),
+      'report-v1-strict',
+    );
+    assert.match(
+      formatReportRubricHint({ description: '標準の報告正確性', check_count: 9 }),
+      /標準の報告正確性/,
+    );
+    assert.match(formatReportRubricHint({ description: '標準の報告正確性', check_count: 9 }), /9/);
+  });
+});
+
+describe('comparison-helpers: パネル D 系列色とレイアウト', () => {
+  test('パネル D 系列色は同一定数から参照し凡例と一致', () => {
+    const series = reportQualityPanelDSeries(REPORT_PANEL_D_SERIES_COLORS);
+    assert.equal(series.length, 3);
+    assert.equal(series[0].key, 'accuracy');
+    assert.equal(series[0].label, REPORT_CATEGORY_LABELS.accuracy);
+    assert.equal(series[1].key, 'decision_context');
+    assert.equal(series[2].key, 'artifact_readability');
+    assert.equal(seriesColorsMatchPalette(series, REPORT_PANEL_D_SERIES_COLORS), true);
+    for (const s of series) {
+      assert.equal(legendSwatchStyle(s.color), `background:${s.color}`);
+    }
+  });
+
+  test('パネル D グループは未計測を null（0 埋めしない）', () => {
+    const groups = reportQualityPanelDGroups([
+      {
+        condition_id: 'exp-3-architect',
+        report_quality: {
+          score_pct: 100,
+          level: 'high',
+          categories: {
+            accuracy: { score_pct: 100 },
+            decision_context: { score_pct: 100 },
+            artifact_readability: { score_pct: 100 },
+          },
+        },
+      },
+      {
+        condition_id: 'exp-4-unmeasured-sample',
+        report_quality: {
+          score_pct: null,
+          level: 'unmeasured',
+          categories: {
+            accuracy: { score_pct: null },
+            decision_context: { score_pct: null },
+            artifact_readability: { score_pct: null },
+          },
+        },
+      },
+      { condition_id: 'missing-rq' },
+    ]);
+    assert.deepEqual(groups[0].values, [100, 100, 100]);
+    assert.deepEqual(groups[1].values, [null, null, null]);
+    assert.deepEqual(groups[2].values, [null, null, null]);
+  });
+
+  function assertPanelDLayout(layout) {
+    assert.equal(barsClipViewBox(layout), false);
+    for (const gi of [0, 1, 2, 3]) {
+      const inGroup = layout.bars.filter((b) => b.groupIndex === gi);
+      const unmeasured = inGroup.filter((b) => !b.measured);
+      for (const bar of unmeasured) {
+        assert.equal(unmeasuredMarkFitsInBar(bar, unmeasuredMarkLine(bar)), true);
+      }
+      assert.equal(unmeasuredMarkersOverlap(unmeasured), false);
+    }
+    const maxChars = maxCharsForGroupWidth(layout.groupWidth, { fontSize: 8 });
+    for (const center of layout.groupCenters) {
+      const t = truncateAxisLabel(center.groupId, maxChars);
+      assert.ok(t.display.length <= maxChars);
+      assert.ok(center.x >= 0 && center.x <= layout.width);
+    }
+  }
+
+  test('1440px 相当でパネル D 3系列×4条件が見切れ・重なりなし', () => {
+    const groups = reportQualityPanelDGroups([
+      {
+        condition_id: 'exp-1-base',
+        report_quality: {
+          score_pct: 12.5,
+          level: 'low',
+          categories: {
+            accuracy: { score_pct: 0 },
+            decision_context: { score_pct: 0 },
+            artifact_readability: { score_pct: 33.3 },
+          },
+        },
+      },
+      {
+        condition_id: 'exp-2-current',
+        report_quality: {
+          score_pct: 22.2,
+          level: 'low',
+          categories: {
+            accuracy: { score_pct: 66.7 },
+            decision_context: { score_pct: 0 },
+            artifact_readability: { score_pct: 0 },
+          },
+        },
+      },
+      {
+        condition_id: 'exp-3-architect',
+        report_quality: {
+          score_pct: 100,
+          level: 'high',
+          categories: {
+            accuracy: { score_pct: 100 },
+            decision_context: { score_pct: 100 },
+            artifact_readability: { score_pct: 100 },
+          },
+        },
+      },
+      {
+        condition_id: 'exp-4-unmeasured-sample',
+        report_quality: { score_pct: null, level: 'unmeasured' },
+      },
+    ]);
+    const layout = layoutGroupedBars(groups, {
+      width: 420,
+      height: 265,
+      yMax: 100,
+      seriesCount: 3,
+      padding: { ...COMPARISON_CHART_PADDING },
+    });
+    assert.equal(layout.bars.length, 12);
+    assertPanelDLayout(layout);
+    assert.equal(layout.bars.find((b) => b.groupIndex === 3 && b.seriesIndex === 0).measured, false);
+    assert.equal(layout.bars.find((b) => b.groupIndex === 2 && b.seriesIndex === 0).value, 100);
+  });
+
+  test('900px 相当でパネル D が見切れ・重なりなし', () => {
+    const groups = reportQualityPanelDGroups([
+      {
+        condition_id: 'exp-1-base',
+        report_quality: {
+          score_pct: 12.5,
+          level: 'low',
+          categories: {
+            accuracy: { score_pct: 0 },
+            decision_context: { score_pct: 0 },
+            artifact_readability: { score_pct: 33.3 },
+          },
+        },
+      },
+      {
+        condition_id: 'exp-2-current',
+        report_quality: {
+          score_pct: 22.2,
+          level: 'low',
+          categories: {
+            accuracy: { score_pct: 66.7 },
+            decision_context: { score_pct: 0 },
+            artifact_readability: { score_pct: 0 },
+          },
+        },
+      },
+      {
+        condition_id: 'exp-3-architect',
+        report_quality: {
+          score_pct: 55.6,
+          level: 'low',
+          categories: {
+            accuracy: { score_pct: 100 },
+            decision_context: { score_pct: 0 },
+            artifact_readability: { score_pct: 66.7 },
+          },
+        },
+      },
+      {
+        condition_id: 'exp-4-unmeasured-sample',
+        report_quality: null,
+      },
+    ]);
+    const layout = layoutGroupedBars(groups, {
+      width: 260,
+      height: 265,
+      yMax: 100,
+      seriesCount: 3,
+      padding: { ...COMPARISON_CHART_PADDING },
+    });
+    assertPanelDLayout(layout);
+  });
+});
+
+describe('comparison-helpers: 安全な URL と XSS 耐性', () => {
+  test('safeHttpUrl は http(s) のみ許可', () => {
+    assert.equal(safeHttpUrl('https://example.com/pr/1'), 'https://example.com/pr/1');
+    assert.equal(safeHttpUrl('http://example.com/pr/1'), 'http://example.com/pr/1');
+    assert.equal(safeHttpUrl('javascript:alert(1)'), null);
+    assert.equal(safeHttpUrl('data:text/html,hi'), null);
+    assert.equal(safeHttpUrl('ftp://example.com'), null);
+    assert.equal(safeHttpUrl(null), null);
+    assert.equal(safeHttpUrl(''), null);
+  });
+
+  test('チェック label / reason / ルーブリック文言は escapeHtml で無害化できる', () => {
+    const dirtyLabel = `<script>alert('x')</script>`;
+    const dirtyReason = `<img src=x onerror="alert(1)">`;
+    const dirtyDesc = `<b>desc</b>`;
+    assert.equal(escapeHtml(dirtyLabel).includes('<'), false);
+    assert.equal(escapeHtml(dirtyReason).includes('<'), false);
+    assert.equal(escapeHtml(dirtyDesc).includes('<'), false);
+    assert.match(escapeHtml(dirtyLabel), /&lt;script/);
+  });
+});
+
 describe('静的配信: 条件比較タブ要素', () => {
   test('GET / に tab-btn-comparison / panel-comparison がある', async () => {
     const app = createServer();
@@ -424,6 +767,9 @@ describe('静的配信: 条件比較タブ要素', () => {
       const helpers = await helpersRes.text();
       assert.match(helpers, /export function layoutGroupedBars/);
       assert.match(helpers, /export function formatPercentOrUnmeasured/);
+      assert.match(helpers, /export function reportQualityPanelDSeries/);
+      assert.match(helpers, /export function buildDashboardQuery/);
+      assert.match(helpers, /export function safeHttpUrl/);
 
       const jsRes = await fetch(`${base}/app.js`);
       assert.equal(jsRes.status, 200);
@@ -435,6 +781,11 @@ describe('静的配信: 条件比較タブ要素', () => {
       assert.match(js, /formatCompactionCount/);
       assert.match(js, /legendSwatchStyle/);
       assert.match(js, /unmeasuredMarkLine/);
+      assert.match(js, /report-rubric-select/);
+      assert.match(js, /renderReportQualityCell/);
+      assert.match(js, /報告の正確性・可観測性/);
+      assert.match(js, /reportQualityPanelDSeries/);
+      assert.match(js, /report_rubric/);
       // パネル C: 系列 color はパレット配列順（凡例 style と棒色が一致）
       assert.match(
         js,
@@ -455,6 +806,28 @@ describe('静的配信: 条件比較タブ要素', () => {
       assert.equal(byId['exp-2-current'].hygiene.compaction_count, 2);
       assert.equal(byId['exp-2-current'].hygiene.compaction_warning, true);
       assert.equal(byId['exp-4-unmeasured-sample'].hygiene.compaction_count, null);
+      assert.equal(body.condition_comparison.active_report_rubric, 'report-v1');
+      assert.ok(Array.isArray(body.condition_comparison.available_report_rubrics));
+      assert.equal(byId['exp-3-architect'].report_quality.score_pct, 100);
+      assert.equal(byId['exp-3-architect'].report_quality.level, 'high');
+      assert.equal(byId['exp-4-unmeasured-sample'].report_quality.score_pct, null);
+
+      const strict = await fetch(
+        `${base}/api/dashboard?mode=demo&scope=all&report_rubric=report-v1-strict`,
+      );
+      assert.equal(strict.status, 200);
+      const strictBody = await strict.json();
+      const strictGroup = strictBody.condition_comparison.groups.find(
+        (g) => g.benchmark_id === 'bench-parser',
+      );
+      const strictById = Object.fromEntries(
+        strictGroup.conditions.map((c) => [c.condition_id, c]),
+      );
+      assert.equal(strictBody.condition_comparison.active_report_rubric, 'report-v1-strict');
+      assert.equal(strictById['exp-3-architect'].report_quality.score_pct, 55.6);
+      assert.equal(strictById['exp-3-architect'].report_quality.level, 'low');
+      assert.equal(strictById['exp-3-architect'].report_quality.passed_checks, 5);
+      assert.equal(strictById['exp-3-architect'].report_quality.evaluated_checks, 9);
     } finally {
       await app.close();
     }
