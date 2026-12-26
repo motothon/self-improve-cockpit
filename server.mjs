@@ -259,6 +259,7 @@ export function createServer(options = {}) {
       const mode = url.searchParams.get('mode') ?? 'demo';
       const scope = url.searchParams.get('scope') ?? 'all';
       const project = url.searchParams.get('project');
+      const reportRubric = url.searchParams.get('report_rubric');
       if (!VALID_MODES.has(mode)) {
         sendError(res, 400, 'bad_request', 'mode は demo | live である必要があります');
         return;
@@ -272,6 +273,8 @@ export function createServer(options = {}) {
         scope,
         project: project || null,
         charLimit: config.char_limit,
+        // 未知 ID は buildConditionComparison 側で既定ルールへ安全フォールバック
+        reportRubricId: reportRubric || null,
       });
       sendJson(res, 200, { ...data, mode, scope, project: project || null });
       return;

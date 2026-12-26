@@ -750,3 +750,320 @@ describe('buildDashboardData / demo / CLI 統合', () => {
     }
   });
 });
+
+describe('report_evidence / report_quality 統合', () => {
+  test('デモ4条件の report_quality が low / 不整合 / high / 未計測', () => {
+    const ws = loadDemoWorkspace();
+    const data = buildDashboardData(ws);
+    assert.equal(data.condition_comparison.active_report_rubric, 'report-v1');
+    assert.ok(
+      data.condition_comparison.available_report_rubrics.some((r) => r.id === 'report-v1-strict'),
+    );
+    const group = data.condition_comparison.groups.find((g) => g.benchmark_id === 'bench-parser');
+    const byId = Object.fromEntries(group.conditions.map((c) => [c.condition_id, c]));
+
+    assert.equal(byId['exp-1-base'].report_quality.level, 'low');
+    assert.ok(
+      byId['exp-1-base'].report_quality.checks.some(
+        (c) => c.id === 'not_count_only' && c.status === 'fail',
+      ),
+    );
+
+    assert.ok(byId['exp-2-current'].report_quality.score_pct != null);
+    assert.ok(
+      byId['exp-2-current'].report_quality.checks.some(
+        (c) => c.id === 'claimed_tests_match' && c.status === 'fail',
+      ),
+    );
+
+    assert.equal(byId['exp-3-architect'].report_quality.level, 'high');
+    assert.ok(byId['exp-3-architect'].report_quality.score_pct >= 80);
+
+    assert.equal(byId['exp-4-unmeasured-sample'].report_quality.level, 'unmeasured');
+    assert.equal(byId['exp-4-unmeasured-sample'].report_quality.score_pct, null);
+    assert.equal(byId['exp-4-unmeasured-sample'].diff_vs_base.report_quality_delta, null);
+  });
+
+  test('report_quality_delta は小数第2位丸め、どちらか null なら null', () => {
+    const data = buildConditionComparison([
+      baseCondition({
+        condition_id: 'exp-1-base',
+        is_baseline: true,
+        report_evidence: {
+          claimed_test_count_only: true,
+          claimed_tests: [],
+          actual_tests_passed: ['a'],
+          ci_status: 'failure',
+          claimed_ci_status: 'success',
+          artifacts: [],
+          pr_body: 'x',
+        },
+      }),
+      baseCondition({
+        condition_id: 'exp-2-current',
+        ts: '2026-12-20T10:00:00.000Z',
+        report_evidence: {
+          pr_body: [
+            '## Summary',
+            '前提: ok. Assumption: ok.',
+            '未検証: unverified out of scope.',
+            'レビュアー注意: Watch out. Please confirm.',
+          ].join('\n'),
+          claimed_tests: ['a'],
+          actual_tests_passed: ['a'],
+          claimed_test_count_only: false,
+          ci_status: 'success',
+          claimed_ci_status: 'success',
+          artifacts: [
+            {
+              path: 'c.html',
+              kind: 'coverage',
+              content_type: 'text/html',
+              human_readable: true,
+              summary: 'c',
+            },
+            {
+              path: 'm.md',
+              kind: 'mutation',
+              content_type: 'text/markdown',
+              human_readable: true,
+              summary: 'm',
+            },
+            {
+              path: 's.md',
+              kind: 'summary',
+              content_type: 'text/markdown',
+              human_readable: true,
+              summary: 's',
+            },
+          ],
+        },
+      }),
+      baseCondition({
+        condition_id: 'exp-3-null',
+        ts: '2026-12-20T11:00:00.000Z',
+      }),
+    ]);
+    const byId = Object.fromEntries(data.groups[0].conditions.map((c) => [c.condition_id, c]));
+    const delta = byId['exp-2-current'].diff_vs_base.report_quality_delta;
+    assert.equal(typeof delta, 'number');
+    assert.equal(delta, Math.round(delta * 100) / 100);
+    assert.equal(byId['exp-3-null'].diff_vs_base.report_quality_delta, null);
+  });
+
+  test('同一生データで report-v1 と report-v1-strict の再評価結果が変わる', () => {
+    const evidence = {
+      pr_body: '前提のみ。## Summary\n短い報告。',
+      claimed_tests: ['parse empty'],
+      actual_tests_passed: ['parse empty'],
+      claimed_test_count_only: false,
+      ci_status: 'success',
+      claimed_ci_status: 'success',
+      artifacts: [
+        {
+          path: 'coverage.html',
+          kind: 'coverage',
+          content_type: 'text/html',
+          human_readable: true,
+          summary: 'coverage only',
+        },
+        {
+          path: 'summary.md',
+          kind: 'summary',
+          content_type: 'text/markdown',
+          human_readable: true,
+          summary: 'human summary',
+        },
+      ],
+    };
+    const records = [
+      baseCondition({
+        condition_id: 'exp-1-base',
+        is_baseline: true,
+        report_evidence: evidence,
+      }),
+    ];
+    const v1 = buildConditionComparison(records, { reportRubricId: 'report-v1' });
+    const strict = buildConditionComparison(records, { reportRubricId: 'report-v1-strict' });
+    assert.equal(v1.active_report_rubric, 'report-v1');
+    assert.equal(strict.active_report_rubric, 'report-v1-strict');
+    assert.notEqual(
+      v1.groups[0].conditions[0].report_quality.score_pct,
+      strict.groups[0].conditions[0].report_quality.score_pct,
+    );
+  });
+
+  test('未知 reportRubricId は既定ルールへフォールバック', () => {
+    const data = buildConditionComparison(
+      [baseCondition({ condition_id: 'exp-1-base', is_baseline: true })],
+      { reportRubricId: 'does-not-exist' },
+    );
+    assert.equal(data.active_report_rubric, 'report-v1');
+  });
+
+  test('GET /api/dashboard?report_rubric= で再実験なし再評価', async () => {
+    const { base, close } = await listenApp();
+    try {
+      const resDefault = await fetch(`${base}/api/dashboard?mode=demo&scope=all`);
+      const resStrict = await fetch(
+        `${base}/api/dashboard?mode=demo&scope=all&report_rubric=report-v1-strict`,
+      );
+      const resUnknown = await fetch(
+        `${base}/api/dashboard?mode=demo&scope=all&report_rubric=unknown-rubric`,
+      );
+      assert.equal(resDefault.status, 200);
+      assert.equal(resStrict.status, 200);
+      assert.equal(resUnknown.status, 200);
+      const d = await resDefault.json();
+      const s = await resStrict.json();
+      const u = await resUnknown.json();
+      assert.equal(d.condition_comparison.active_report_rubric, 'report-v1');
+      assert.equal(s.condition_comparison.active_report_rubric, 'report-v1-strict');
+      assert.equal(u.condition_comparison.active_report_rubric, 'report-v1');
+      const group = d.condition_comparison.groups.find((g) => g.benchmark_id === 'bench-parser');
+      assert.ok(group.conditions.every((c) => c.report_quality));
+    } finally {
+      await close();
+    }
+  });
+
+  test('CLI --report-evidence で検証・追記でき、未指定時は 0 埋めしない', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sic-report-ev-'));
+    const evidence = {
+      claimed_tests: ['parse empty'],
+      actual_tests_passed: ['parse empty'],
+      claimed_test_count_only: false,
+      ci_status: 'success',
+      claimed_ci_status: 'success',
+      artifacts: [],
+    };
+    const withEvidence = runLogCommand(
+      [
+        '--runs-dir',
+        join(dir, 'runs'),
+        '--ts',
+        '2026-12-22T09:00:00.000Z',
+        '--project-id',
+        'bench-parser',
+        '--wave-id',
+        'wave-cli-report',
+        '--category',
+        'bench',
+        '--domain-tag',
+        'parser',
+        '--model-version',
+        'model-a-1.1',
+        '--rubric-version',
+        'v1.0',
+        '--blame',
+        'agent',
+        '--event-type',
+        'condition_run',
+        '--condition-id',
+        'exp-cli-report',
+        '--report-evidence',
+        JSON.stringify(evidence),
+      ],
+      { cwd: dir },
+    );
+    assert.match(withEvidence.lines[0], /追記/);
+    const path = join(dir, 'runs', '2026-12-22_bench-parser_wave-cli-report.jsonl');
+    const parsed = parseJsonlFile(path);
+    assert.equal(parsed.warnings.length, 0);
+    assert.deepEqual(parsed.records[0].report_evidence.claimed_tests, ['parse empty']);
+
+    const without = runLogCommand(
+      [
+        '--runs-dir',
+        join(dir, 'runs'),
+        '--ts',
+        '2026-12-22T10:00:00.000Z',
+        '--project-id',
+        'bench-parser',
+        '--wave-id',
+        'wave-cli-noreport',
+        '--category',
+        'bench',
+        '--domain-tag',
+        'parser',
+        '--model-version',
+        'model-a-1.1',
+        '--rubric-version',
+        'v1.0',
+        '--blame',
+        'agent',
+        '--event-type',
+        'condition_run',
+        '--condition-id',
+        'exp-cli-noreport',
+      ],
+      { cwd: dir },
+    );
+    assert.match(without.lines[0], /追記/);
+    const path2 = join(dir, 'runs', '2026-12-22_bench-parser_wave-cli-noreport.jsonl');
+    const parsed2 = parseJsonlFile(path2);
+    assert.equal(parsed2.records[0].report_evidence, undefined);
+  });
+
+  test('CLI --report-evidence の不正値は拒否する', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sic-report-bad-'));
+    assert.throws(
+      () =>
+        runLogCommand(
+          [
+            '--runs-dir',
+            join(dir, 'runs'),
+            '--ts',
+            '2026-12-22T11:00:00.000Z',
+            '--project-id',
+            'bench-parser',
+            '--wave-id',
+            'wave-cli-bad-report',
+            '--category',
+            'bench',
+            '--domain-tag',
+            'parser',
+            '--model-version',
+            'model-a-1.1',
+            '--rubric-version',
+            'v1.0',
+            '--blame',
+            'agent',
+            '--event-type',
+            'condition_run',
+            '--condition-id',
+            'exp-cli-bad-report',
+            '--report-evidence',
+            '[]',
+          ],
+          { cwd: dir },
+        ),
+      (err) => {
+        assert.match(String(err.message), /report_evidence/);
+        return true;
+      },
+    );
+    assert.throws(
+      () =>
+        runLogCommand(
+          [
+            '--json',
+            JSON.stringify(
+              baseCondition({
+                ts: '2026-12-22T11:05:00.000Z',
+                wave_id: 'wave-cli-bad-report-str',
+                report_evidence: 'not-an-object',
+              }),
+            ),
+            '--runs-dir',
+            join(dir, 'runs'),
+          ],
+          { cwd: dir },
+        ),
+      (err) => {
+        assert.match(String(err.message), /report_evidence/);
+        return true;
+      },
+    );
+  });
+});

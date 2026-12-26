@@ -1,7 +1,15 @@
 /**
  * 条件比較（condition_run）の純粋集計エンジン。
  * 未計測フィールドは null のまま保持し、0 埋めしない。
+ * report_evidence は生データ原本のまま保持し、reportRubricId で再評価する。
  */
+
+import {
+  DEFAULT_REPORT_RUBRIC_ID,
+  evaluateReportEvidence,
+  listReportRubrics,
+  resolveReportRubricId,
+} from './report-rubric.js';
 
 function asArray(value) {
   return Array.isArray(value) ? value : [];
@@ -277,7 +285,17 @@ function buildSummaryPoints({ isBaseline, hasBaseline, verdict, diff, costRatios
   return points;
 }
 
-function buildDiffVsBase({ isBaseline, hasBaseline, quality, hygiene, baseQuality, baseHygiene, costRatios }) {
+function buildDiffVsBase({
+  isBaseline,
+  hasBaseline,
+  quality,
+  hygiene,
+  baseQuality,
+  baseHygiene,
+  costRatios,
+  reportQuality,
+  baseReportQuality,
+}) {
   if (!hasBaseline) {
     return {
       verdict: 'unmeasured',
@@ -291,6 +309,7 @@ function buildDiffVsBase({ isBaseline, hasBaseline, quality, hygiene, baseQualit
       unwanted_files_delta: null,
       warning_delta: null,
       compaction_delta: null,
+      report_quality_delta: null,
       summary_points: buildSummaryPoints({
         isBaseline: false,
         hasBaseline: false,
@@ -315,6 +334,10 @@ function buildDiffVsBase({ isBaseline, hasBaseline, quality, hygiene, baseQualit
   const unwanted_files_delta = delta(hygiene.unwanted_files_count, baseHygiene.unwanted_files_count);
   const warning_delta = delta(hygiene.warning_count, baseHygiene.warning_count);
   const compaction_delta = delta(hygiene.compaction_count, baseHygiene.compaction_count);
+  const report_quality_delta = delta(
+    reportQuality?.score_pct ?? null,
+    baseReportQuality?.score_pct ?? null,
+  );
 
   const diff = {
     pass_rate_delta,
@@ -324,6 +347,7 @@ function buildDiffVsBase({ isBaseline, hasBaseline, quality, hygiene, baseQualit
     unwanted_files_delta,
     warning_delta,
     compaction_delta,
+    report_quality_delta,
   };
 
   let verdict;
@@ -373,6 +397,7 @@ function buildDiffVsBase({ isBaseline, hasBaseline, quality, hygiene, baseQualit
     unwanted_files_delta,
     warning_delta,
     compaction_delta,
+    report_quality_delta,
     summary_points: buildSummaryPoints({
       isBaseline,
       hasBaseline: true,
@@ -384,11 +409,12 @@ function buildDiffVsBase({ isBaseline, hasBaseline, quality, hygiene, baseQualit
   };
 }
 
-function buildConditionRow(event, baseline) {
+function buildConditionRow(event, baseline, reportRubricId) {
   const quality = normalizeQuality(event.quality);
   const costCore = normalizeCost(event.cost);
   const hygiene = normalizeHygiene(event.hygiene, resolveCompactionCount(event));
   const treatment = normalizeTreatment(event.treatment);
+  const report_quality = evaluateReportEvidence(event.report_evidence, reportRubricId);
 
   const hasBaseline = baseline != null;
   const isBaseline = hasBaseline && event.condition_id === baseline.condition_id;
@@ -396,6 +422,9 @@ function buildConditionRow(event, baseline) {
   const baseCost = hasBaseline ? normalizeCost(baseline.cost) : null;
   const baseHygiene = hasBaseline
     ? normalizeHygiene(baseline.hygiene, resolveCompactionCount(baseline))
+    : null;
+  const baseReportQuality = hasBaseline
+    ? evaluateReportEvidence(baseline.report_evidence, reportRubricId)
     : null;
 
   const costRatios = {
@@ -420,6 +449,7 @@ function buildConditionRow(event, baseline) {
     },
     hygiene,
     treatment,
+    report_quality,
     diff_vs_base: buildDiffVsBase({
       isBaseline,
       hasBaseline,
@@ -428,15 +458,21 @@ function buildConditionRow(event, baseline) {
       baseQuality,
       baseHygiene,
       costRatios,
+      reportQuality: report_quality,
+      baseReportQuality,
     }),
   };
 }
 
 /**
  * condition_run レコードから条件比較ダッシュボード用データを組み立てる。
- * 入力配列は変更しない。該当イベントが無ければ { groups: [] }。
+ * 入力配列は変更しない。該当イベントが無ければ groups: []。
+ * reportRubricId は未知 ID のとき既定ルールへ安全フォールバックする。
  */
-export function buildConditionComparison(records) {
+export function buildConditionComparison(records, options = {}) {
+  const activeRubric = resolveReportRubricId(
+    options.reportRubricId ?? options.report_rubric ?? DEFAULT_REPORT_RUBRIC_ID,
+  );
   const events = asArray(records).filter((r) => r && r.event_type === 'condition_run');
   const byBenchmark = new Map();
   for (const event of events) {
@@ -452,7 +488,7 @@ export function buildConditionComparison(records) {
       const conditionsRaw = latestByCondition(groupEvents);
       const baseline = selectBaseline(conditionsRaw);
       const conditions = conditionsRaw
-        .map((event) => buildConditionRow(event, baseline))
+        .map((event) => buildConditionRow(event, baseline, activeRubric))
         .sort((a, b) => {
           if (a.is_baseline !== b.is_baseline) return a.is_baseline ? -1 : 1;
           return String(a.condition_id).localeCompare(String(b.condition_id));
@@ -468,5 +504,9 @@ export function buildConditionComparison(records) {
       };
     });
 
-  return { groups };
+  return {
+    groups,
+    active_report_rubric: activeRubric,
+    available_report_rubrics: listReportRubrics(),
+  };
 }

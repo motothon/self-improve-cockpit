@@ -34,7 +34,8 @@ node scripts/log-run.mjs --help # Wave JSONL 追記ラッパーのヘルプ
 - `src/parsers/`: `jsonl.js`（1 Wave＝1 JSONL）、`legacy-tsv.js`（v0 `improvement-log.tsv`）、`legacy-md.js`（v0 `benchmark.md` / `trial-eval.md`）、`workspace.js`（横断ローダ）
 - `src/scoring.js`: 3役×4軸×25点の通信簿採点（`blame` 冤罪除外つき・純粋関数）
 - `src/analytics.js`: ダッシュボード集計（素モデル比較・リフト値・横断フィルタ・候補抽出・純粋関数）
-- `src/comparison.js`: 条件比較（`condition_run`）の 5 軸集計エンジン（純粋関数、`buildDashboardData().condition_comparison`）
+- `src/comparison.js`: 条件比較（`condition_run`）の集計エンジン（純粋関数、`buildDashboardData().condition_comparison`）。`reportRubricId` で報告品質を再評価
+- `src/report-rubric.js`: PR 報告の正確性・可観測性ルーブリック（`report-v1` / `report-v1-strict`、純粋関数）
 - `src/writer.js`: unified diff・1-in 1-out 文字数ゲート・許可パス内の安全な書き戻し＋ decision ログ
 - `server.mjs`: ローカル HTTP サーバ＆ API（既定 `127.0.0.1:4173`、`PORT` で上書き可）
 - `config.json`: `global_rules_path` / `repo_paths` / `char_limit`
@@ -48,7 +49,8 @@ node scripts/log-run.mjs --help # Wave JSONL 追記ラッパーのヘルプ
 - 正本は `runs/YYYY-MM-DD_<project_id>_<wave_id>.jsonl`（1 Wave＝1 ファイル、1行1 JSON オブジェクト、UTF-8、末尾 LF）。
 - 共通必須キー: `ts`（ISO-8601）, `project_id`, `wave_id`, `category`（`work` | `bench`）, `domain_tag`, `model_version`, `rubric_version`, `blame`（`agent` | `pl_brief` | `env`）, `event_type`。
 - `event_type` は `outcome` / `role_metrics` / `ablation` / `mini_bench` / `decision` / `verification` / `condition_run` の7種。種別ごとの必須キーは `src/schema.js` の `validateEvent` が正本。
-- `condition_run` は同一題材の条件比較用。必須は共通キー＋`condition_id`。`quality` / `cost` / `hygiene` / `treatment` は省略・`null` 可（未計測は 0 埋めしない）。
+- `condition_run` は同一題材の条件比較用。必須は共通キー＋`condition_id`。`quality` / `cost` / `hygiene` / `treatment` / `report_evidence` は省略・`null` 可（未計測は 0 埋めしない）。
+- `report_evidence` は PR 報告の生データ原本（任意オブジェクト）。内部フィールド（`pr_url` / `pr_body` / `pr_comments` / `claimed_tests` / `actual_tests_passed` / `actual_tests_failed` / `claimed_test_count_only` / `ci_status` / `claimed_ci_status` / `artifacts`）はすべて省略・`null` 可。値があるときだけ型・列挙を検証する。評価は `src/report-rubric.js` のルール版（既定 `report-v1`）で行い、JSONL を書き換えずに再集計できる。
 - `hygiene.compaction_count`（およびトップレベル `compaction_count`）は任意。省略/`null`＝未計測、値がある場合は 0 以上の整数のみ。`>= 1` は自動コンパクション警告対象。
 - `role_metrics` の採点入力フィールド名:
   - `implementer`: `regression_count`, `extra_rounds`, `out_of_scope_edits`, `leftover_artifacts`, `timebox_overruns`, `excess_exploration`, `missing_handoff_steps`

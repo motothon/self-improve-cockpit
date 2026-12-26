@@ -1,5 +1,6 @@
 import { OUTCOMES, ROLES } from './schema.js';
 import { buildConditionComparison } from './comparison.js';
+import { DEFAULT_REPORT_RUBRIC_ID, listReportRubrics } from './report-rubric.js';
 import { scoreRecords } from './scoring.js';
 
 export const DEFAULT_CHAR_LIMIT = 4000;
@@ -719,18 +720,24 @@ function emptyDashboard(warnings, charLimit) {
     warnings: copyWarnings(warnings),
     projects: [],
     char_budget: buildCharBudget([], charLimit),
-    condition_comparison: { groups: [] },
+    condition_comparison: {
+      groups: [],
+      active_report_rubric: DEFAULT_REPORT_RUBRIC_ID,
+      available_report_rubrics: listReportRubrics(),
+    },
   };
 }
 
 /**
  * ワークスペースからダッシュボード用データを組み立てる純粋関数。
  * workspace 入力は一切ミューテートしない。
+ * reportRubricId / report_rubric で報告品質ルーブリックを切替え、生 JSONL は書き換えない。
  */
 export function buildDashboardData(workspace, options = {}) {
   const scope = options.scope ?? 'all';
   const project = options.project ?? null;
   const charLimit = options.charLimit ?? options.char_limit ?? DEFAULT_CHAR_LIMIT;
+  const reportRubricId = options.reportRubricId ?? options.report_rubric ?? DEFAULT_REPORT_RUBRIC_ID;
 
   const source = workspace && typeof workspace === 'object' ? workspace : {};
   const allRecords = asArray(source.records);
@@ -753,6 +760,7 @@ export function buildDashboardData(workspace, options = {}) {
     empty.char_budget = buildCharBudget(rules, charLimit);
     empty.inventory = buildInventory([], rules);
     empty.projects = buildProjects([]);
+    empty.condition_comparison = buildConditionComparison([], { reportRubricId });
     return empty;
   }
 
@@ -772,6 +780,6 @@ export function buildDashboardData(workspace, options = {}) {
     warnings: copyWarnings(warnings),
     projects: buildProjects(records),
     char_budget: buildCharBudget(rules, charLimit),
-    condition_comparison: buildConditionComparison(records),
+    condition_comparison: buildConditionComparison(records, { reportRubricId }),
   };
 }
