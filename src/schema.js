@@ -16,6 +16,15 @@ export const DECISION_ACTIONS = ['promote', 'prune', 'tier1_graduate', 'defer'];
 export const AUTO_TEST_VALUES = ['PASS', 'FAIL', 'SKIP'];
 export const LIVE_CHECK_VALUES = ['未確認', 'API済', 'UI済'];
 export const REALISM_LEVELS = ['real_ui', 'real_api', 'mock', 'none'];
+export const CI_STATUS_VALUES = ['passed', 'failed', 'pending', 'unknown'];
+export const ARTIFACT_KINDS = [
+  'test_detail',
+  'branch_coverage',
+  'mutation',
+  'summary',
+  'other',
+];
+export const ARTIFACT_FORMATS = ['html', 'markdown', 'json', 'xml', 'text', 'other'];
 
 export const COMMON_KEYS = [
   'ts',
@@ -303,6 +312,117 @@ function validateTreatmentAxis(errors, treatment) {
   });
 }
 
+function checkOptionalCiStatus(errors, obj, key, prefix) {
+  const v = obj[key];
+  if (v === undefined || v === null) return;
+  if (typeof v !== 'string' || !CI_STATUS_VALUES.includes(v)) {
+    errors.push(
+      `${prefix}.${key} は ${CI_STATUS_VALUES.join(' | ')} のいずれかである必要があります（実際: ${JSON.stringify(v)}）`,
+    );
+  }
+}
+
+function validatePrComments(errors, comments, prefix) {
+  if (comments === undefined || comments === null) return;
+  if (!Array.isArray(comments)) {
+    errors.push(`${prefix}.pr_comments は配列である必要があります`);
+    return;
+  }
+  comments.forEach((item, idx) => {
+    const path = `${prefix}.pr_comments[${idx}]`;
+    if (typeof item === 'string') return;
+    if (!isPlainObject(item)) {
+      errors.push(`${path} は文字列またはオブジェクトである必要があります`);
+      return;
+    }
+    if (item.body !== undefined && item.body !== null && typeof item.body !== 'string') {
+      errors.push(`${path}.body は文字列である必要があります`);
+    }
+    if (item.author !== undefined && item.author !== null && typeof item.author !== 'string') {
+      errors.push(`${path}.author は文字列である必要があります`);
+    }
+  });
+}
+
+function validateArtifacts(errors, artifacts, prefix) {
+  if (artifacts === undefined || artifacts === null) return;
+  if (!Array.isArray(artifacts)) {
+    errors.push(`${prefix}.artifacts は配列である必要があります`);
+    return;
+  }
+  artifacts.forEach((item, idx) => {
+    const path = `${prefix}.artifacts[${idx}]`;
+    if (!isPlainObject(item)) {
+      errors.push(`${path} はオブジェクトである必要があります`);
+      return;
+    }
+    for (const key of ['name', 'url']) {
+      if (item[key] !== undefined && item[key] !== null && typeof item[key] !== 'string') {
+        errors.push(`${path}.${key} は文字列である必要があります`);
+      }
+    }
+    if (item.kind !== undefined && item.kind !== null) {
+      if (typeof item.kind !== 'string' || !ARTIFACT_KINDS.includes(item.kind)) {
+        errors.push(
+          `${path}.kind は ${ARTIFACT_KINDS.join(' | ')} のいずれかである必要があります（実際: ${JSON.stringify(item.kind)}）`,
+        );
+      }
+    }
+    if (item.format !== undefined && item.format !== null) {
+      if (typeof item.format !== 'string' || !ARTIFACT_FORMATS.includes(item.format)) {
+        errors.push(
+          `${path}.format は ${ARTIFACT_FORMATS.join(' | ')} のいずれかである必要があります（実際: ${JSON.stringify(item.format)}）`,
+        );
+      }
+    }
+    if (
+      item.human_readable !== undefined &&
+      item.human_readable !== null &&
+      typeof item.human_readable !== 'boolean'
+    ) {
+      errors.push(`${path}.human_readable は boolean である必要があります`);
+    }
+    if (
+      item.has_summary !== undefined &&
+      item.has_summary !== null &&
+      typeof item.has_summary !== 'boolean'
+    ) {
+      errors.push(`${path}.has_summary は boolean である必要があります`);
+    }
+  });
+}
+
+/**
+ * condition_run.report_evidence（任意）。省略・null 可。値があるときだけ型・列挙を検証する。
+ * 生データ原本として保持し、ルーブリック版切替で再評価できるようにする。
+ */
+export function validateReportEvidence(errors, evidence, prefix = 'report_evidence') {
+  if (evidence === undefined || evidence === null) return;
+  if (!isPlainObject(evidence)) {
+    errors.push(`${prefix} はオブジェクトである必要があります`);
+    return;
+  }
+  for (const key of ['pr_url', 'pr_body']) {
+    if (evidence[key] !== undefined && evidence[key] !== null && typeof evidence[key] !== 'string') {
+      errors.push(`${prefix}.${key} は文字列である必要があります`);
+    }
+  }
+  validatePrComments(errors, evidence.pr_comments, prefix);
+  for (const key of ['claimed_tests', 'actual_tests_passed', 'actual_tests_failed']) {
+    checkOptionalStringArray(errors, evidence, key, prefix);
+  }
+  if (
+    evidence.claimed_test_count_only !== undefined &&
+    evidence.claimed_test_count_only !== null &&
+    typeof evidence.claimed_test_count_only !== 'boolean'
+  ) {
+    errors.push(`${prefix}.claimed_test_count_only は boolean である必要があります`);
+  }
+  checkOptionalCiStatus(errors, evidence, 'ci_status', prefix);
+  checkOptionalCiStatus(errors, evidence, 'claimed_ci_status', prefix);
+  validateArtifacts(errors, evidence.artifacts, prefix);
+}
+
 function validateConditionRun(errors, event) {
   requireString(errors, event, 'condition_id');
   for (const key of ['benchmark_id', 'preset', 'benchmark']) {
@@ -322,6 +442,7 @@ function validateConditionRun(errors, event) {
   validateCostAxis(errors, event.cost);
   validateHygieneAxis(errors, event.hygiene);
   validateTreatmentAxis(errors, event.treatment);
+  validateReportEvidence(errors, event.report_evidence);
   // トップレベル compaction_count も任意（hygiene.compaction_count の省略形）。未計測は null/省略のまま。
   if (event.compaction_count !== undefined && event.compaction_count !== null) {
     if (!Number.isInteger(event.compaction_count) || event.compaction_count < 0) {

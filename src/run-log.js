@@ -32,8 +32,13 @@ condition_run の例:
     --quality '{"f2p_passed":3,"f2p_total":4,"diff_branch_coverage":72}' \\
     --cost '{"duration_sec":120,"tokens_total":45000}' --hygiene '{"unwanted_files":[]}' \\
     --compaction-count 0 \\
-    --treatment '{"activations":[{"kind":"role","name":"reviewer","count":0}]}'
+    --treatment '{"activations":[{"kind":"role","name":"reviewer","count":0}]}' \\
+    --report-evidence '{"claimed_tests":["parse empty"],"actual_tests_passed":["parse empty"],"ci_status":"passed","claimed_ci_status":"passed","artifacts":[{"name":"coverage.html","kind":"branch_coverage","format":"html","human_readable":true,"has_summary":true}]}'
 --compaction-count <整数> は hygiene.compaction_count に出力（未指定時は出力しない／0 埋めしない）
+--report-evidence <json> は condition_run の生データ原本 report_evidence を出力（未指定時は出力しない／0 埋めしない）
+  ci_status / claimed_ci_status: passed | failed | pending | unknown
+  artifacts[].kind: test_detail | branch_coverage | mutation | summary | other
+  artifacts[].format: html | markdown | json | xml | text | other
 ts を省略すると現在時刻（ISO-8601）を補完し、
 runs/YYYY-MM-DD_<project_id>_<wave_id>.jsonl へ 1 行追記します。
 終了コード: 0 成功 / 1 検証エラー・書き込み拒否 / 2 使い方の誤り`;
