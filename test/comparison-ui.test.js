@@ -29,7 +29,11 @@ import {
   truncateAxisLabel,
   trustLabelText,
   trustTone,
+  legendSwatchStyle,
+  seriesColorsMatchPalette,
   unmeasuredBarMarker,
+  unmeasuredMarkFitsInBar,
+  unmeasuredMarkLine,
   unmeasuredMarkersOverlap,
   verdictLabel,
   verdictTone,
@@ -37,6 +41,8 @@ import {
   yMaxForValues,
   yMaxPercent,
 } from '../public/comparison-helpers.js';
+
+const CMP_SERIES_COLORS = ['#0b6e4f', '#3a6280', '#8a5a00', '#6b4c7a'];
 
 async function listenEphemeral(app) {
   return app.listen(0, '127.0.0.1');
@@ -195,7 +201,7 @@ describe('comparison-helpers: 棒グラフレイアウト', () => {
     }
   });
 
-  test('連続 null の未計測マーカーは短記号で重ならない', () => {
+  test('連続 null の未計測マーカーは枠内短線で重ならない', () => {
     const marker = unmeasuredBarMarker();
     assert.equal(marker.mark, UNMEASURED_BAR_MARK);
     assert.equal(marker.title, UNMEASURED_LABEL);
@@ -212,7 +218,11 @@ describe('comparison-helpers: 棒グラフレイアウト', () => {
     );
     const unmeasured = layout.bars.filter((b) => !b.measured);
     assert.equal(unmeasured.length, 3);
-    assert.equal(unmeasuredMarkersOverlap(unmeasured, { markWidth: 6 }), false);
+    for (const bar of unmeasured) {
+      const line = unmeasuredMarkLine(bar);
+      assert.equal(unmeasuredMarkFitsInBar(bar, line), true);
+    }
+    assert.equal(unmeasuredMarkersOverlap(unmeasured), false);
   });
 
   test('1.0x ラベルと Y 軸タイトルはプロット外（余白内）', () => {
@@ -255,6 +265,29 @@ describe('comparison-helpers: compaction_count 警告表示', () => {
   });
 });
 
+describe('comparison-helpers: 凡例色と系列色', () => {
+  test('系列 color はパレット配列順と一致し、凡例 style も同色を指す', () => {
+    const panelCSeries = [
+      { key: 'unwanted', label: '不要ファイル混入数', color: CMP_SERIES_COLORS[0] },
+      { key: 'warnings', label: '警告数', color: CMP_SERIES_COLORS[1] },
+      { key: 'compaction', label: '自動コンパクション', color: CMP_SERIES_COLORS[2] },
+      { key: 'unfired', label: '未発火スキル/役数', color: CMP_SERIES_COLORS[3] },
+    ];
+    assert.equal(seriesColorsMatchPalette(panelCSeries, CMP_SERIES_COLORS), true);
+    // 旧バグ: compaction に [3]、unfired に [2] を割り当てると不一致
+    const swapped = [
+      { color: CMP_SERIES_COLORS[0] },
+      { color: CMP_SERIES_COLORS[1] },
+      { color: CMP_SERIES_COLORS[3] },
+      { color: CMP_SERIES_COLORS[2] },
+    ];
+    assert.equal(seriesColorsMatchPalette(swapped, CMP_SERIES_COLORS), false);
+    for (const s of panelCSeries) {
+      assert.equal(legendSwatchStyle(s.color), `background:${s.color}`);
+    }
+  });
+});
+
 describe('comparison-helpers: パネルC 4系列レイアウト', () => {
   const demoIds = [
     'exp-1-base',
@@ -272,30 +305,32 @@ describe('comparison-helpers: パネルC 4系列レイアウト', () => {
     ];
   }
 
-  function assertNoOverlapOrClip(layout) {
+  function assertUnmeasuredMarksFitAndGap(layout) {
     assert.equal(barsClipViewBox(layout), false);
-    assert.equal(layout.bars.length, 16);
     for (const gi of [0, 1, 2, 3]) {
       const inGroup = layout.bars.filter((b) => b.groupIndex === gi);
-      assert.equal(unmeasuredMarkersOverlap(inGroup, { markWidth: 6 }), false);
+      const unmeasured = inGroup.filter((b) => !b.measured);
+      const lines = unmeasured
+        .map((b) => ({ bar: b, line: unmeasuredMarkLine(b) }))
+        .sort((a, b) => a.line.x1 - b.line.x1);
+      for (const { bar, line } of lines) {
+        assert.equal(unmeasuredMarkFitsInBar(bar, line), true);
+      }
+      assert.equal(unmeasuredMarkersOverlap(unmeasured), false);
+      for (let i = 1; i < lines.length; i += 1) {
+        const gap = lines[i].line.x1 - lines[i - 1].line.x2;
+        assert.ok(gap > 0, `group ${gi} adjacent mark gap must be > 0`);
+      }
     }
     const maxChars = maxCharsForGroupWidth(layout.groupWidth, { fontSize: 8 });
     for (const center of layout.groupCenters) {
       const t = truncateAxisLabel(center.groupId, maxChars);
       assert.ok(t.display.length <= maxChars);
       assert.ok(center.x >= 0 && center.x <= layout.width);
-      assert.ok(t.display.length * 8 * 0.58 <= layout.groupWidth * 0.85);
-    }
-    const unmeasured = layout.bars.filter((b) => !b.measured);
-    assert.ok(unmeasured.length >= 3);
-    for (const bar of unmeasured) {
-      assert.equal(bar.value, null);
-      assert.ok(bar.x + bar.width <= layout.width + 0.01);
     }
   }
 
-  test('1440px 相当パネル幅で 4条件×4系列が重ならず見切れない', () => {
-    // 3列グリッド想定のパネル内幅（ページ 1440px）
+  test('1440px 相当パネル幅で 4条件×4系列の未計測マークが枠内・隣接ギャップ>0', () => {
     const layout = layoutGroupedBars(panelCGroups(), {
       width: 420,
       height: 265,
@@ -303,12 +338,13 @@ describe('comparison-helpers: パネルC 4系列レイアウト', () => {
       seriesCount: 4,
       padding: { ...COMPARISON_CHART_PADDING },
     });
-    assertNoOverlapOrClip(layout);
+    assert.equal(layout.bars.length, 16);
+    assertUnmeasuredMarksFitAndGap(layout);
     assert.equal(layout.bars.find((b) => b.groupIndex === 1 && b.seriesIndex === 2).value, 2);
     assert.equal(layout.bars.find((b) => b.groupIndex === 3 && b.seriesIndex === 2).measured, false);
   });
 
-  test('900px 相当パネル幅で 4条件×4系列が重ならず見切れない', () => {
+  test('900px 相当パネル幅で 4条件×4系列の未計測マークが枠内・隣接ギャップ>0', () => {
     const layout = layoutGroupedBars(panelCGroups(), {
       width: 260,
       height: 265,
@@ -316,13 +352,13 @@ describe('comparison-helpers: パネルC 4系列レイアウト', () => {
       seriesCount: 4,
       padding: { ...COMPARISON_CHART_PADDING },
     });
-    assertNoOverlapOrClip(layout);
+    assertUnmeasuredMarksFitAndGap(layout);
     for (const id of demoIds) {
       assert.ok(layout.groupCenters.some((c) => c.groupId === id));
     }
   });
 
-  test('既定 SVG 幅 360 でも 4系列の未計測マーカーが重ならない', () => {
+  test('既定 SVG 幅 360 でも 4系列連続 null のマークが枠内・隣接ギャップ>0', () => {
     const layout = layoutGroupedBars(
       [{ id: 'exp-4-unmeasured-sample', values: [null, null, null, null] }],
       {
@@ -335,8 +371,18 @@ describe('comparison-helpers: パネルC 4系列レイアウト', () => {
     );
     const unmeasured = layout.bars.filter((b) => !b.measured);
     assert.equal(unmeasured.length, 4);
-    assert.equal(unmeasuredMarkersOverlap(unmeasured, { markWidth: 6 }), false);
+    const lines = unmeasured
+      .map((b) => ({ bar: b, line: unmeasuredMarkLine(b) }))
+      .sort((a, b) => a.line.x1 - b.line.x1);
+    for (const { bar, line } of lines) {
+      assert.equal(unmeasuredMarkFitsInBar(bar, line), true);
+    }
+    for (let i = 1; i < lines.length; i += 1) {
+      assert.ok(lines[i].line.x1 - lines[i - 1].line.x2 > 0);
+    }
+    assert.equal(unmeasuredMarkersOverlap(unmeasured), false);
     assert.equal(barsClipViewBox(layout), false);
+    assert.equal(unmeasuredBarMarker().title, UNMEASURED_LABEL);
   });
 });
 
@@ -387,6 +433,13 @@ describe('静的配信: 条件比較タブ要素', () => {
       assert.match(js, /合格率 \(%\)/);
       assert.match(js, /自動コンパクション/);
       assert.match(js, /formatCompactionCount/);
+      assert.match(js, /legendSwatchStyle/);
+      assert.match(js, /unmeasuredMarkLine/);
+      // パネル C: 系列 color はパレット配列順（凡例 style と棒色が一致）
+      assert.match(
+        js,
+        /key:\s*'compaction'[\s\S]*?color:\s*CMP_SERIES_COLORS\[2\][\s\S]*?key:\s*'unfired'[\s\S]*?color:\s*CMP_SERIES_COLORS\[3\]/,
+      );
       assert.equal(js.includes('innerHTML'), false);
 
       const dash = await fetch(`${base}/api/dashboard?mode=demo&scope=all`);

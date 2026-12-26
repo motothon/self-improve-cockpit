@@ -630,6 +630,72 @@ describe('buildDashboardData / demo / CLI 統合', () => {
     assert.equal(parsed.records[0].compaction_count, undefined);
   });
 
+  test('非オブジェクト hygiene ＋ compaction_count は拒否され書き込まない', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sic-cmp-bad-hygiene-'));
+    assert.throws(
+      () =>
+        runLogCommand(
+          [
+            '--runs-dir',
+            join(dir, 'runs'),
+            '--ts',
+            '2026-12-21T11:00:00.000Z',
+            '--project-id',
+            'bench-parser',
+            '--wave-id',
+            'wave-cli-bad-hygiene',
+            '--category',
+            'bench',
+            '--domain-tag',
+            'parser',
+            '--model-version',
+            'model-a-1.1',
+            '--rubric-version',
+            'v1.0',
+            '--blame',
+            'agent',
+            '--event-type',
+            'condition_run',
+            '--condition-id',
+            'exp-cli-bad-hygiene',
+            '--hygiene',
+            '[]',
+            '--compaction-count',
+            '0',
+          ],
+          { cwd: dir },
+        ),
+      (err) => {
+        assert.match(String(err.message), /hygiene/);
+        return true;
+      },
+    );
+    assert.throws(
+      () =>
+        runLogCommand(
+          [
+            '--json',
+            JSON.stringify(
+              baseCondition({
+                ts: '2026-12-21T11:05:00.000Z',
+                wave_id: 'wave-cli-bad-hygiene-str',
+                condition_id: 'exp-cli-bad-hygiene-str',
+                hygiene: 'invalid',
+                compaction_count: 0,
+              }),
+            ),
+            '--runs-dir',
+            join(dir, 'runs'),
+          ],
+          { cwd: dir },
+        ),
+      (err) => {
+        assert.match(String(err.message), /hygiene/);
+        return true;
+      },
+    );
+  });
+
   test('scripts/log-run は --compaction-count 未指定時に 0 埋めしない', () => {
     const dir = mkdtempSync(join(tmpdir(), 'sic-cmp-no-comp-'));
     const result = runLogCommand(

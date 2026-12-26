@@ -439,7 +439,7 @@ export function maxCharsForGroupWidth(groupWidth, opts = {}) {
 }
 
 /**
- * 未計測破線枠の中央マーカー。短い記号＋ title 用フル文言。
+ * 未計測破線枠の中央マーカー。title 用フル文言（描画は unmeasuredMarkLine）。
  * @returns {{ mark: string, title: string }}
  */
 export function unmeasuredBarMarker() {
@@ -447,21 +447,72 @@ export function unmeasuredBarMarker() {
 }
 
 /**
- * 連続する未計測系列のマーカーが重ならないか（簡易幅モデル）。
- * @param {Array<{ measured: boolean, labelX: number, width: number }>} barsInGroup
- * @param {{ markWidth?: number }} [opts]
+ * 凡例色見本を系列 color から直接指定（インデックス CSS と棒色のズレを防ぐ）。
+ * @param {unknown} color
+ * @returns {string}
+ */
+export function legendSwatchStyle(color) {
+  if (typeof color !== 'string' || color.trim() === '') return '';
+  return `background:${color}`;
+}
+
+/**
+ * 系列の color がパレット配列順と一致するか。
+ * @param {Array<{ color?: unknown }>} series
+ * @param {string[]} palette
+ * @returns {boolean}
+ */
+export function seriesColorsMatchPalette(series, palette) {
+  if (!Array.isArray(series) || !Array.isArray(palette)) return false;
+  if (series.length === 0) return false;
+  return series.every((s, i) => s && s.color === palette[i]);
+}
+
+/**
+ * 未計測枠内の中央短線（フォント非依存）。左右に pad を残して枠内に収める。
+ * @param {{ x: number, y: number, width: number, height: number }} bar
+ * @param {{ pad?: number }} [opts]
+ * @returns {{ x1: number, x2: number, y: number }}
+ */
+export function unmeasuredMarkLine(bar, opts = {}) {
+  const width = typeof bar?.width === 'number' && Number.isFinite(bar.width) ? bar.width : 0;
+  const x = typeof bar?.x === 'number' && Number.isFinite(bar.x) ? bar.x : 0;
+  const y0 = typeof bar?.y === 'number' && Number.isFinite(bar.y) ? bar.y : 0;
+  const height = typeof bar?.height === 'number' && Number.isFinite(bar.height) ? bar.height : 0;
+  const requestedPad = opts.pad ?? 1.5;
+  const pad = width <= 0 ? 0 : Math.min(Math.max(0, requestedPad), width / 2);
+  return {
+    x1: x + pad,
+    x2: x + width - pad,
+    y: y0 + height / 2,
+  };
+}
+
+/**
+ * 未計測マーク線が破線枠の左右内側に収まるか。
+ * @param {{ x: number, width: number }} bar
+ * @param {{ x1: number, x2: number }} line
+ * @returns {boolean}
+ */
+export function unmeasuredMarkFitsInBar(bar, line) {
+  if (!bar || !line) return false;
+  return line.x1 >= bar.x - 1e-9 && line.x2 <= bar.x + bar.width + 1e-9 && line.x2 >= line.x1;
+}
+
+/**
+ * 連続する未計測系列のマーク線が重なるか（実描画座標・ギャップ <= 0 で重なり）。
+ * @param {Array<{ measured: boolean, x: number, y: number, width: number, height: number }>} barsInGroup
+ * @param {{ pad?: number }} [opts]
  * @returns {boolean}
  */
 export function unmeasuredMarkersOverlap(barsInGroup, opts = {}) {
-  const markWidth = opts.markWidth ?? 6;
   const list = (Array.isArray(barsInGroup) ? barsInGroup : [])
     .filter((b) => b && b.measured === false)
-    .sort((a, b) => a.labelX - b.labelX);
+    .map((b) => ({ bar: b, line: unmeasuredMarkLine(b, opts) }))
+    .sort((a, b) => a.line.x1 - b.line.x1);
   for (let i = 1; i < list.length; i += 1) {
-    const prev = list[i - 1];
-    const curr = list[i];
-    const gap = Math.abs(curr.labelX - prev.labelX);
-    if (gap < markWidth) return true;
+    const gap = list[i].line.x1 - list[i - 1].line.x2;
+    if (gap <= 0) return true;
   }
   return false;
 }

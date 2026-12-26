@@ -47,9 +47,14 @@ function nestCompactionCount(event) {
   if (!Object.prototype.hasOwnProperty.call(event, 'compaction_count')) return event;
   const count = event.compaction_count;
   const next = { ...event };
-  delete next.compaction_count;
-  next.hygiene = isPlainObject(next.hygiene) ? { ...next.hygiene } : {};
-  next.hygiene.compaction_count = count;
+  // undefined/null だけ {} を補う。配列・プリミティブ等の不正値はそのまま残し validateHygieneAxis に拒否させる。
+  if (next.hygiene === undefined || next.hygiene === null) {
+    delete next.compaction_count;
+    next.hygiene = { compaction_count: count };
+  } else if (isPlainObject(next.hygiene)) {
+    delete next.compaction_count;
+    next.hygiene = { ...next.hygiene, compaction_count: count };
+  }
   return next;
 }
 
