@@ -38,7 +38,7 @@ node scripts/log-run.mjs --help # Wave JSONL 追記ラッパーのヘルプ
 - `src/writer.js`: unified diff・1-in 1-out 文字数ゲート・許可パス内の安全な書き戻し＋ decision ログ
 - `server.mjs`: ローカル HTTP サーバ＆ API（既定 `127.0.0.1:4173`、`PORT` で上書き可）
 - `config.json`: `global_rules_path` / `repo_paths` / `char_limit`
-- `public/`: 静的ファイル（4タブ UI は SIC-4）
+- `public/`: 静的ファイル（5タブ UI。条件比較は `comparison-helpers.js`）
 - `src/run-log.js` / `scripts/log-run.mjs`: 1行追記ラッパー CLI
 - `demo-data/`: 公開安全なデモデータ（`demo-data/README.md` 参照）
 - `test/`: `node:test` のテスト
